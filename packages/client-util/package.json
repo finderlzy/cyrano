@@ -1,0 +1,17 @@
+{
+  "name": "@cyrano/client-util",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@cyrano/shared": "workspace:*",
+    "cordis": "4.0.0-rc.11",
+    "react": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@cyrano/plugin-dubbing-script",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./manifest": "./src/manifest.ts"
+  },
+  "dependencies": {
+    "@cyrano/shared": "workspace:*",
+    "cordis": "4.0.0-rc.11"
+  }
+}

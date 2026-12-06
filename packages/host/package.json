@@ -1,0 +1,56 @@
+{
+  "name": "@cyrano/host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./plugin-config": "./src/plugin-config.ts",
+    "./plugin-runtime": "./src/plugin-runtime.ts",
+    "./app": "./src/app.ts",
+    "./paths": "./src/paths.ts",
+    "./request-gate": "./src/request-gate.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@cordisjs/plugin-server": "1.7.0",
+    "@cyrano/plugin-asr": "workspace:*",
+    "@cyrano/plugin-compute": "workspace:*",
+    "@cyrano/plugin-database": "workspace:*",
+    "@cyrano/plugin-dataset": "workspace:*",
+    "@cyrano/plugin-demo": "workspace:*",
+    "@cyrano/plugin-dereverb": "workspace:*",
+    "@cyrano/plugin-environment": "workspace:*",
+    "@cyrano/plugin-gsv": "workspace:*",
+    "@cyrano/plugin-rvc": "workspace:*",
+    "@cyrano/plugin-rvc-inference": "workspace:*",
+    "@cyrano/plugin-rvc-model": "workspace:*",
+    "@cyrano/plugin-rvc-training": "workspace:*",
+    "@cyrano/plugin-inference": "workspace:*",
+    "@cyrano/plugin-manager": "workspace:*",
+    "@cyrano/plugin-settings": "workspace:*",
+    "@cyrano/plugin-separate": "workspace:*",
+    "@cyrano/plugin-slice": "workspace:*",
+    "@cyrano/plugin-character": "workspace:*",
+    "@cyrano/plugin-gsv-model": "workspace:*",
+    "@cyrano/plugin-gsv-optimize": "workspace:*",
+    "@cyrano/plugin-speed": "workspace:*",
+    "@cyrano/plugin-task": "workspace:*",
+    "@cyrano/plugin-training": "workspace:*",
+    "@cyrano/server-util": "workspace:*",
+    "@cyrano/shared": "workspace:*",
+    "cordis": "4.0.0-rc.11",
+    "@cyrano/plugin-dubbing": "workspace:*",
+    "@cyrano/plugin-subtitle-srt": "workspace:*",
+    "@cyrano/plugin-dubbing-script": "workspace:*",
+    "@cyrano/plugin-dubbing-gsv": "workspace:*",
+    "@cyrano/plugin-dubbing-asr": "workspace:*",
+    "@cyrano/plugin-dubbing-rvc": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0"
+  }
+}

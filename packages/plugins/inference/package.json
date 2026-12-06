@@ -1,0 +1,23 @@
+{
+  "name": "@cyrano/plugin-inference",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./manifest": "./src/manifest.ts",
+    "./client": "./src/client/index.tsx"
+  },
+  "dependencies": {
+    "@cordisjs/plugin-server": "1.7.0",
+    "@cyrano/client-util": "workspace:*",
+    "@cyrano/server-util": "workspace:*",
+    "@cyrano/shared": "workspace:*",
+    "cordis": "4.0.0-rc.11",
+    "react": "^19.3.0"
+  },
+  "devDependencies": {
+    "@cyrano/plugin-database": "workspace:*",
+    "@types/react": "^19.0.0"
+  }
+}

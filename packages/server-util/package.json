@@ -1,0 +1,17 @@
+{
+  "name": "@cyrano/server-util",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./process": "./src/process.ts",
+    "./media": "./src/media.ts",
+    "./cleaning": "./src/cleaning.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@cordisjs/plugin-server": "1.7.0",
+    "@cyrano/shared": "workspace:*"
+  }
+}

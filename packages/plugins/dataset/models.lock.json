@@ -1,0 +1,206 @@
+{
+  "uvr5": {
+    "title": "人声分离和去混响模型",
+    "sources": [
+      {
+        "site": "modelscope",
+        "repo": "AI-ModelScope/uvr5_weights"
+      },
+      {
+        "site": "modelscope",
+        "repo": "XXXXRT/GPT-SoVITS-Pretrained",
+        "archive": "uvr5_weights.zip",
+        "prefix": "uvr5_weights/"
+      },
+      {
+        "site": "huggingface",
+        "repo": "lj1995/VoiceConversionWebUI",
+        "prefix": "uvr5_weights/"
+      },
+      {
+        "site": "huggingface",
+        "repo": "XXXXRT/GPT-SoVITS-Pretrained",
+        "archive": "uvr5_weights.zip",
+        "prefix": "uvr5_weights/"
+      }
+    ],
+    "groups": {
+      "separate": [
+        "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+      ],
+      "dereverb": [
+        "VR-DeEchoDeReverb.pth"
+      ]
+    },
+    "files": [
+      {
+        "path": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "size": 319754015,
+        "sha256": "414b7ea8e3f57485282886f0bae273a898e02b9ca14524cdefa0fb9f5784e4d1"
+      },
+      {
+        "path": "VR-DeEchoDeReverb.pth",
+        "size": 111925279,
+        "sha256": "01376dd2a571bf3cb9cced680732726d2d732609d09216a610b0d110f133febe"
+      }
+    ]
+  },
+  "asr": {
+    "title": "语音识别模型",
+    "sources": [
+      {
+        "site": "modelscope",
+        "repos": {
+          "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch": "iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+          "speech_fsmn_vad_zh-cn-16k-common-pytorch": "iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+          "punc_ct-transformer_zh-cn-common-vocab272727-pytorch": "iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch",
+          "faster-whisper-large-v3": "Systran/faster-whisper-large-v3"
+        }
+      },
+      {
+        "site": "modelscope",
+        "repo": "XXXXRT/GPT-SoVITS-Pretrained",
+        "archive": "funasr.zip"
+      },
+      {
+        "site": "huggingface",
+        "repos": {
+          "speech_fsmn_vad_zh-cn-16k-common-pytorch": "alextomcat/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+          "punc_ct-transformer_zh-cn-common-vocab272727-pytorch": "lucasjin/punc_ct-transformer_zh-cn-common-vocab272727-pytorch",
+          "faster-whisper-large-v3": "Systran/faster-whisper-large-v3"
+        }
+      },
+      {
+        "site": "huggingface",
+        "repo": "XXXXRT/GPT-SoVITS-Pretrained",
+        "archive": "funasr.zip"
+      }
+    ],
+    "groups": {
+      "funasr": [
+        "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+        "speech_fsmn_vad_zh-cn-16k-common-pytorch",
+        "punc_ct-transformer_zh-cn-common-vocab272727-pytorch"
+      ],
+      "whisper": [
+        "faster-whisper-large-v3"
+      ]
+    },
+    "files": [
+      {
+        "path": "speech_fsmn_vad_zh-cn-16k-common-pytorch/am.mvn",
+        "size": 8040,
+        "sha256": "6820fef9687708c4fc3fab2530179c8fcea6262daa25514380056cd8f6eb1754",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch/repo?Revision=master&FilePath=am.mvn"
+      },
+      {
+        "path": "speech_fsmn_vad_zh-cn-16k-common-pytorch/config.yaml",
+        "size": 1215,
+        "sha256": "486861ca26ddb79081663b6179cb204c6bfae71c52f04aafc48a9e9d8dde1e93",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch/repo?Revision=master&FilePath=config.yaml"
+      },
+      {
+        "path": "speech_fsmn_vad_zh-cn-16k-common-pytorch/configuration.json",
+        "size": 365,
+        "sha256": "7bce8867e37d55c3dd8f672695ced18077a2be199ea529a5d432d5350fc0acba",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch/repo?Revision=master&FilePath=configuration.json"
+      },
+      {
+        "path": "speech_fsmn_vad_zh-cn-16k-common-pytorch/model.pt",
+        "size": 1721366,
+        "sha256": "b3be75be477f0780277f3bae0fe489f48718f585f3a6e45d7dd1fbb1a4255fc5",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch/repo?Revision=master&FilePath=model.pt"
+      },
+      {
+        "path": "punc_ct-transformer_zh-cn-common-vocab272727-pytorch/config.yaml",
+        "size": 810,
+        "sha256": "a56ec10925b06fa976ad51af373396be2b13e1eb8dc62a5426b5adebaba7071d",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/repo?Revision=master&FilePath=config.yaml"
+      },
+      {
+        "path": "punc_ct-transformer_zh-cn-common-vocab272727-pytorch/configuration.json",
+        "size": 373,
+        "sha256": "ebca5ff883e03585b2eec84ce80573f851658bdc61f2887db7d076afe6facd91",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/repo?Revision=master&FilePath=configuration.json"
+      },
+      {
+        "path": "punc_ct-transformer_zh-cn-common-vocab272727-pytorch/model.pt",
+        "size": 291979892,
+        "sha256": "a5818bb9d933805a916eebe41eb41648f7f9caad30b4bd59d56f3ca135421916",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/repo?Revision=master&FilePath=model.pt"
+      },
+      {
+        "path": "punc_ct-transformer_zh-cn-common-vocab272727-pytorch/tokens.json",
+        "size": 4207480,
+        "sha256": "c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/repo?Revision=master&FilePath=tokens.json"
+      },
+      {
+        "path": "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/am.mvn",
+        "size": 11203,
+        "sha256": "29b3c740a2c0cfc6b308126d31d7f265fa2be74f3bb095cd2f143ea970896ae5",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/repo?Revision=master&FilePath=am.mvn"
+      },
+      {
+        "path": "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/config.yaml",
+        "size": 2509,
+        "sha256": "bfd424b9f61846aac63591e96fe24d66b35f4643bddcb4b9bb759db8f987ab79",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/repo?Revision=master&FilePath=config.yaml"
+      },
+      {
+        "path": "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/configuration.json",
+        "size": 472,
+        "sha256": "b7d2917954fc547e43ad61486a5248596738cf5909907eade11e71c56f446f34",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/repo?Revision=master&FilePath=configuration.json"
+      },
+      {
+        "path": "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/model.pt",
+        "size": 880502012,
+        "sha256": "5bba782a5e9196166233b9ab12ba04cadff9ef9212b4ff6153ed9290ff679025",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/repo?Revision=master&FilePath=model.pt"
+      },
+      {
+        "path": "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/seg_dict",
+        "size": 8287834,
+        "sha256": "59a2ef803a3f1648ad03a2e1480db1c1ee0c0d7dc4ef4dbd16cea33944329022",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/repo?Revision=master&FilePath=seg_dict"
+      },
+      {
+        "path": "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/tokens.json",
+        "size": 93676,
+        "sha256": "2b20c2b12572d682afff84ce1c8d560f67b8b32a4c1f21567411d141ed352127",
+        "url": "https://www.modelscope.cn/api/v1/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/repo?Revision=master&FilePath=tokens.json"
+      },
+      {
+        "path": "faster-whisper-large-v3/config.json",
+        "size": 2394,
+        "sha256": "a9306624f5ec14270a014b647e5c316b6e03a662c369758d1b90697a7b0655b9",
+        "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/config.json"
+      },
+      {
+        "path": "faster-whisper-large-v3/model.bin",
+        "size": 3087284237,
+        "sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1",
+        "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/model.bin"
+      },
+      {
+        "path": "faster-whisper-large-v3/preprocessor_config.json",
+        "size": 340,
+        "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/preprocessor_config.json"
+      },
+      {
+        "path": "faster-whisper-large-v3/tokenizer.json",
+        "size": 2480617,
+        "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+        "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/tokenizer.json"
+      },
+      {
+        "path": "faster-whisper-large-v3/vocabulary.json",
+        "size": 1068114,
+        "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+        "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/vocabulary.json"
+      }
+    ]
+  }
+}

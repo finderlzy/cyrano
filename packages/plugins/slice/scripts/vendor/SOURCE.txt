@@ -1,0 +1,8 @@
+本目录的代码原样取自 GPT-SoVITS（https://github.com/RVC-Boss/GPT-SoVITS），
+提交 b4570b876f5c086819ba84e3215472733c6a7b70，按 MIT 许可证使用，许可证全文见同目录的 LICENSE。
+
+  slicer2.py  <- tools/slicer2.py（get_rms 一段注明取自 librosa）
+
+上游：slicer2.py 里的 get_rms 一段取自 librosa（https://github.com/librosa/librosa）。
+许可证 ISC，允许商用、修改、闭源分发，条件是保留版权声明和许可声明。
+许可证全文见同目录的 LICENSE-librosa，版权声明 Copyright (c) 2013--2026, librosa development team。

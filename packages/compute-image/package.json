@@ -1,0 +1,20 @@
+{
+  "name": "@cyrano/compute-image",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./check": "./src/check.ts"
+  },
+  "scripts": {
+    "cli": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@cyrano/compute-agent": "workspace:*",
+    "@cyrano/plugin-compute": "workspace:*",
+    "@cyrano/server-util": "workspace:*",
+    "@cyrano/shared": "workspace:*",
+    "esbuild": "0.28.2"
+  }
+}

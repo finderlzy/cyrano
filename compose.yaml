@@ -1,0 +1,42 @@
+# 一份编排文件起服务器容器和计算容器：docker compose up -d，浏览器打开 http://127.0.0.1:3000。
+#
+# 服务器容器放页面、宿主、数据库和用户数据（命名卷 cyrano-data）；
+# 计算容器用显卡，放三份环境和模型，不挂用户数据，只有模型缓存卷。
+# 命名卷放在 Docker 自己的存储里，Windows 上就是 WSL2 的 Linux 文件系统，SQLite 的锁和 WAL 才可靠；不要改成绑定宿主目录。
+# 镜像从 Docker Hub 拉，版本写死，升级时改这里的版本号。
+# 显卡用 NVIDIA 容器工具包；没有装它的机器见 pnpm compose:devices。
+name: cyrano
+
+services:
+  server:
+    image: finderlzy/cyrano-server:0.1.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      CYRANO_COMPUTE_URL: http://compute:3300
+    volumes:
+      - cyrano-data:/data
+    depends_on:
+      - compute
+    restart: unless-stopped
+
+  compute:
+    image: finderlzy/cyrano-compute:0.1.0
+    # 训练加载数据要用共享内存，docker 默认的 64MB 不够，批一大就卡住。
+    shm_size: 2g
+    volumes:
+      - cyrano-compute-cache:/var/cyrano/cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  cyrano-data:
+    name: cyrano-data
+  cyrano-compute-cache:
+    name: cyrano-compute-cache

@@ -1,0 +1,130 @@
+{
+  "name": "rvc",
+  "title": "RVC 环境",
+  "description": "RVC 训练与变声所需的源码、依赖和模型；与清洗及 GSV 环境分开",
+  "source": {
+    "repo": "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI",
+    "commit": "4cf1ad4ce9e1b00f6e7573c15ca91b0d6bd2e395",
+    "exclude": [
+      ".git",
+      "assets",
+      "logs",
+      "weights",
+      "uvr5_weights",
+      "TEMP",
+      "__pycache__"
+    ]
+  },
+  "python": {
+    "version": "3.10",
+    "exclude": [
+      "gradio",
+      "gradio-client",
+      "praat-parselmouth",
+      "freesimplegui",
+      "PySimpleGUI",
+      "pyopenjtalk"
+    ]
+  },
+  "build": {
+    "conda": "../gsv/locks/linux-64.conda.txt",
+    "pip": "../gsv/locks/linux-64-cu128.pip.txt",
+    "pipExtra": [
+      "locks/rvc-cu128.pip.txt"
+    ],
+    "noBinary": [
+      "fairseq",
+      "pyworld"
+    ],
+    "buildRequires": [
+      "numpy",
+      "setuptools",
+      "cython",
+      "torch"
+    ],
+    "condaTools": [
+      "gcc",
+      "gxx",
+      "gcc_impl_linux-64",
+      "gxx_impl_linux-64",
+      "libgcc-devel_linux-64",
+      "libstdcxx-devel_linux-64",
+      "libsanitizer",
+      "binutils",
+      "binutils_impl_linux-64",
+      "sysroot_linux-64",
+      "kernel-headers_linux-64",
+      "cmake",
+      "make",
+      "rhash",
+      "libuv"
+    ],
+    "withoutTorch": [
+      "fairseq"
+    ],
+    "torchIndex": "https://download.pytorch.org/whl/cu128"
+  },
+  "models": [
+    {
+      "name": "hubert",
+      "path": "assets/hubert/hubert_base.pt",
+      "local": "hubert_base.pt",
+      "modelsFrom": "rvcModels",
+      "file": true
+    },
+    {
+      "name": "rmvpe",
+      "path": "assets/rmvpe/rmvpe.pt",
+      "local": "rmvpe.pt",
+      "modelsFrom": "rvcModels",
+      "file": true
+    },
+    {
+      "name": "pretrained_v2",
+      "path": "pretrained_v2",
+      "local": "pretrained_v2",
+      "modelsFrom": "rvcModels"
+    }
+  ],
+  "pythonPath": [
+    ""
+  ],
+  "vars": {
+    "weight_root": "{root}/assets/weights",
+    "index_root": "{root}/logs",
+    "outside_index_root": "{root}/assets/indices",
+    "rmvpe_root": "{root}/assets/rmvpe",
+    "CYRANO_HUBERT": "{root}/assets/hubert/hubert_base.pt",
+    "CYRANO_RMVPE": "{root}/assets/rmvpe/rmvpe.pt"
+  },
+  "requires": [
+    "vc_infer_pipeline.py",
+    "train_nsf_sim_cache_sid_load_pretrain.py",
+    "trainset_preprocess_pipeline_print.py",
+    "extract_f0_print.py",
+    "extract_feature_print.py"
+  ],
+  "check": {
+    "modules": [
+      "torch",
+      "librosa",
+      "soundfile",
+      "scipy",
+      "pyworld",
+      "fairseq"
+    ],
+    "forbiddenPaths": [
+      "infer-web.py",
+      "app.py"
+    ],
+    "forbiddenFiles": [
+      "assets/weights"
+    ],
+    "forbiddenModules": [
+      "parselmouth",
+      "gradio",
+      "PySimpleGUI",
+      "FreeSimpleGUI"
+    ]
+  }
+}

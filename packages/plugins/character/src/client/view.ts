@@ -1,0 +1,15 @@
+// 角色页面用的显示文字，与界面分开，方便单独测试。
+import { ApiError } from '@cyrano/client-util'
+import type { Language } from '@cyrano/shared'
+
+export const languageLabels: Record<Language, string> = { zh: '中文', ja: '日语' }
+
+export function languageLabel(language: Language): string {
+  return languageLabels[language] ?? language
+}
+
+/** 取出能直接给用户看的错误文字。 */
+export function messageOf(reason: unknown): string {
+  if (reason instanceof ApiError) return reason.message
+  return reason instanceof Error ? reason.message : String(reason)
+}

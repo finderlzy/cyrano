@@ -1,0 +1,17 @@
+{
+  "name": "@cyrano/compute-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@cyrano/server-util": "workspace:*"
+  }
+}

@@ -1,0 +1,19 @@
+本目录的代码原样取自 GPT-SoVITS（https://github.com/RVC-Boss/GPT-SoVITS），
+提交 b4570b876f5c086819ba84e3215472733c6a7b70，按 MIT 许可证使用，许可证全文见同目录的 LICENSE。
+
+  bsroformer.py                     <- tools/uvr5/bsroformer.py（文件头注明改自 ZFTurbo 的 Music-Source-Separation-Training）
+  bs_roformer/__init__.py           <- tools/uvr5/bs_roformer/__init__.py
+  bs_roformer/attend.py             <- tools/uvr5/bs_roformer/attend.py
+  bs_roformer/bs_roformer.py        <- tools/uvr5/bs_roformer/bs_roformer.py
+  bs_roformer/mel_band_roformer.py  <- tools/uvr5/bs_roformer/mel_band_roformer.py
+
+上游：bsroformer.py 改自 ZFTurbo 的 Music-Source-Separation-Training
+（https://github.com/ZFTurbo/Music-Source-Separation-Training）。
+许可证 MIT，允许商用、修改、闭源分发，条件是保留版权声明和许可证文本。
+许可证全文见同目录的 LICENSE-Music-Source-Separation-Training，版权声明 Copyright (c) 2024 Roman Solovyev (ZFTurbo)。
+
+上游：bs_roformer/ 里的模型代码来自 lucidrains 的 BS-RoFormer
+（https://github.com/lucidrains/BS-RoFormer），经 ZFTurbo 的 Music-Source-Separation-Training 和 GPT-SoVITS 改动而来。
+与上游各版本逐段比对，类和函数的结构一致，代码经过改动，没有哪个版本完全相同。
+许可证 MIT，允许商用、修改、闭源分发，条件是保留版权声明和许可证文本。
+许可证全文见同目录的 LICENSE-BS-RoFormer，版权声明 Copyright (c) 2023 Phil Wang。

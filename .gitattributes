@@ -1,0 +1,9 @@
+# 进容器里要执行或解析的文件固定成 LF，免得 Windows 上检出时被改成 CRLF 而出错。
+*.sh text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
+*.yaml text eol=lf
+*.lock text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+Dockerfile text eol=lf

@@ -1,0 +1,42 @@
+{
+  "name": "@cyrano/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@cyrano/client-util": "workspace:*",
+    "@cyrano/plugin-dataset": "workspace:*",
+    "@cyrano/plugin-demo": "workspace:*",
+    "@cyrano/plugin-environment": "workspace:*",
+    "@cyrano/plugin-inference": "workspace:*",
+    "@cyrano/plugin-rvc-model": "workspace:*",
+    "@cyrano/plugin-manager": "workspace:*",
+    "@cyrano/plugin-settings": "workspace:*",
+    "@cyrano/plugin-character": "workspace:*",
+    "@cyrano/plugin-gsv-model": "workspace:*",
+    "@cyrano/plugin-speed": "workspace:*",
+    "@cyrano/plugin-task": "workspace:*",
+    "@cyrano/plugin-training": "workspace:*",
+    "cordis": "4.0.0-rc.11",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "@cyrano/plugin-dubbing": "workspace:*",
+    "@cyrano/plugin-subtitle-srt": "workspace:*",
+    "@cyrano/plugin-dubbing-gsv": "workspace:*",
+    "@cyrano/plugin-dubbing-asr": "workspace:*",
+    "@cyrano/plugin-dubbing-rvc": "workspace:*",
+    "@cyrano/plugin-rvc-inference": "workspace:*",
+    "@cyrano/plugin-rvc-training": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "vite": "^8.3.8"
+  }
+}

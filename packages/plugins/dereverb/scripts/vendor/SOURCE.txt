@@ -1,0 +1,21 @@
+本目录的代码原样取自 GPT-SoVITS（https://github.com/RVC-Boss/GPT-SoVITS），
+提交 b4570b876f5c086819ba84e3215472733c6a7b70，按 MIT 许可证使用，许可证全文见同目录的 LICENSE。
+
+  vr.py                          <- tools/uvr5/vr.py
+  lib/utils.py                   <- tools/uvr5/lib/utils.py
+  lib/lib_v5/*.py                <- tools/uvr5/lib/lib_v5/*.py
+  lib/lib_v5/modelparams/*.json  <- tools/uvr5/lib/lib_v5/modelparams/*.json
+
+上游（都是 MIT，允许商用、修改、闭源分发，条件是保留版权声明和许可证文本）：
+  lib/lib_v5/ 里的网络和频谱代码  Ultimate Vocal Remover GUI（https://github.com/Anjok07/ultimatevocalremovergui）
+                                  许可证全文见同目录的 LICENSE-ultimatevocalremovergui，版权声明 Copyright (c) 2022 Anjok07, Aufr33
+  UVR 的网络代码又来自            vocal-remover（https://github.com/tsurumeso/vocal-remover）
+                                  许可证全文见同目录的 LICENSE-vocal-remover，版权声明 Copyright (c) 2019 tsurumeso
+  vr.py、lib/utils.py             Retrieval-based-Voice-Conversion-WebUI（https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI）
+                                  很可能是它传到 GPT-SoVITS 的，该仓库现在的版本已没有这几个文件，未能逐行对上
+                                  许可证全文见同目录的 LICENSE-Retrieval-based-Voice-Conversion-WebUI，版权声明 Copyright (c) 2023 liujing04、源文雨、Ftps
+
+改动：lib/lib_v5/spec_utils.py 的 combine_spectrograms 里，np.ndarray 改成 np.zeros。上游不清零，没被赋值的频段读到内存垃圾，不时算出 NaN。
+
+说明：UVR 仓库的 LICENSE 文件在 2022 年 12 月被删除，但仓库的说明文件仍写明代码采用 MIT 许可证，GitHub 也识别为 MIT。
+同目录的 LICENSE-ultimatevocalremovergui 取自删除前的最后一版（提交 0fd6b751dbbe9da9c96660d0b4ec2b07108727b7）。

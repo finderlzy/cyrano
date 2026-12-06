@@ -1,0 +1,13 @@
+# 服务器容器的构建上下文是仓库根目录，下面这些都不需要。
+**/node_modules
+.git
+.claude
+.test-output
+.verify
+data
+work
+release
+docs
+e2e
+**/dist
+.cache

@@ -1,0 +1,16 @@
+{
+  "name": "@cyrano/plugin-rvc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./manifest": "./src/manifest.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@cyrano/server-util": "workspace:*",
+    "@cyrano/shared": "workspace:*",
+    "cordis": "4.0.0-rc.11"
+  }
+}

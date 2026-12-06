@@ -1,0 +1,54 @@
+{
+  "name": "clean",
+  "title": "清洗环境",
+  "description": "人声分离、去混响、切片、识别要的依赖和模型；代码在各清洗步骤插件里，随任务交过来",
+  "python": {
+    "version": "3.10",
+    "exclude": []
+  },
+  "build": {
+    "conda": "locks/linux-64.conda.txt",
+    "pip": "locks/linux-64-cu128.pip.txt",
+    "noBinary": [],
+    "buildRequires": [],
+    "torchIndex": "https://download.pytorch.org/whl/cu128"
+  },
+  "models": [
+    {
+      "name": "uvr5",
+      "path": "models/uvr5",
+      "local": "tools/uvr5/uvr5_weights"
+    },
+    {
+      "name": "asr",
+      "path": "models/asr",
+      "local": "tools/asr/models"
+    }
+  ],
+  "pythonPath": [],
+  "vars": {
+    "CYRANO_MODELS": "{root}/models"
+  },
+  "requires": [],
+  "check": {
+    "modules": [
+      "torch",
+      "librosa",
+      "soundfile",
+      "scipy",
+      "funasr",
+      "faster_whisper",
+      "einops",
+      "rotary_embedding_torch"
+    ],
+    "forbiddenPaths": [
+      "api_v2.py",
+      "GPT_SoVITS"
+    ],
+    "forbiddenFiles": [
+      "s1v3.ckpt",
+      "s2Gv2Pro.pth"
+    ],
+    "forbiddenModules": []
+  }
+}

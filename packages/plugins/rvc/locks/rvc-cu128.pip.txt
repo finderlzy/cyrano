@@ -1,0 +1,8 @@
+# RVC 的专属依赖；其余通用依赖和 PyTorch 复用 GSV 锁定的 CUDA 12.8 版本（hydra-core、omegaconf 也用那边的新版本，fairseq 装时不带依赖）。
+bitarray==2.9.2
+cython==0.29.37
+fairseq==0.12.2
+faiss-cpu==1.7.3
+portalocker==2.10.1
+pyworld==0.3.2
+sacrebleu==1.5.1

@@ -1,0 +1,16 @@
+RVC 引擎用到的第三方代码和模型
+
+代码
+- rvc-source/ 取自 RVC-Project/Retrieval-based-Voice-Conversion-WebUI（2.1.230814 前后的版本），MIT 许可。
+  版权声明和许可全文见 rvc-source/LICENSE 与 rvc-source/MIT协议暨相关引用库协议。
+  只保留训练和推理用到的脚本；去掉了 pm 音高算法（praat-parselmouth，GPL）、命令行和图形界面、gradio。
+  本项目的改动：模型路径改由环境变量 CYRANO_HUBERT、CYRANO_RMVPE 给出；
+  读用户模型时只读权重（weights_only）；训练取音高时 RMVPE 优先用显卡；适配新版 matplotlib；训练不开读数据的子进程；半精度推理的类型转换。
+
+模型（构建镜像时从本机复制，按 models.lock.json 核对，不进代码仓库）
+来源：https://huggingface.co/lj1995/VoiceConversionWebUI
+- pretrained_v2/f0G40k.pth、pretrained_v2/f0D40k.pth：RVC v2 底模，用 VCTK 语料训练。
+  VCTK Corpus，CSTR, University of Edinburgh，CC BY 4.0。
+- hubert_base.pt：ContentVec / HuBERT 特征模型，用 LibriSpeech 语料训练。
+  LibriSpeech ASR corpus，Vassil Panayotov 等，CC BY 4.0。
+- rmvpe.pt：RMVPE 音高模型（Wei 等，2023）。训练数据含禁止商用的 M4Singer，收费上线前需另行处理许可。
