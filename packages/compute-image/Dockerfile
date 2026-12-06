@@ -1,6 +1,7 @@
 # 计算容器的镜像：接收计算任务的程序和环境清单。
 # 环境放在 /opt/cyrano/envs/<名字>/{python,root}；本机开发时由 compute:start 只读挂进来。
 # 只用本机已有的两个基础镜像，构建时不下载任何东西。
+# curl 只在正式的计算镜像里有（排错时试网络用）；这个开发用的小镜像不联网，没有它。
 FROM node:24-slim AS node
 
 FROM ubuntu:24.04

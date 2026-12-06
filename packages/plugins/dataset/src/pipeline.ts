@@ -92,6 +92,24 @@ export function preprocessTask({ store, registry, media }: PipelineDeps): TaskTy
         throw new AppError(500, ErrorCodes.preprocessFailed, '要清洗的素材已经不在了，请重新发起清洗')
       }
 
+      // 一份素材在这一步的输入：上一步的产出，或者第一步把素材转成的 WAV。
+      const inputOf = async (material: { id: number; path: string }): Promise<string> => {
+        if (previous) {
+          const input = join(base, previous, String(material.id))
+          if (!audioFiles(input).length) {
+            throw new AppError(500, ErrorCodes.preprocessFailed, '上一步的产出不在了，请重新发起清洗', { input })
+          }
+          return input
+        }
+        const input = join(base, 'input', String(material.id))
+        if (!existsSync(input)) {
+          await placeUnit(input, (partial) =>
+            toWav(material.path, join(partial, `${material.id}.wav`), media, { signal, onLine: log }),
+          )
+        }
+        return input
+      }
+
       // 这一份素材在这一步里做一遍：交给步骤插件，产出和文本放进产出目录。
       const runOne = async (input: string, output: string, report: (fraction: number) => void) => {
         await placeUnit(output, async (partial) => {
@@ -116,40 +134,89 @@ export function preprocessTask({ store, registry, media }: PipelineDeps): TaskTy
           await writeFile(join(partial, TEXTS), JSON.stringify(texts))
         })
       }
+      const tempOf = (output: string) => join(dirname(output), `.${basename(output)}.partial`)
+      const producedOf = (partial: string, title: string) => {
+        const produced = audioFiles(partial)
+        if (!produced.length) {
+          throw new AppError(500, ErrorCodes.preprocessFailed, `“${title}”这一步没有产出任何音频`, { step })
+        }
+        return produced
+      }
 
       let finished = 0
+      const pending: typeof materials = []
       for (const material of materials) {
-        if (signal.aborted) return
         const output = join(base, step, String(material.id))
         if (existsSync(output)) {
           finished += 1
           log(`${provider.title}：${material.name} 已经做完，跳过`)
           continue
         }
+        pending.push(material)
+      }
+
+      // 能把多份放到一起做的步骤：一次交去，模型只加载一次；各份的产出照旧先写临时目录，做完再各就各位。
+      if (provider.runMany && pending.length) {
+        const batch: Array<{ material: (typeof materials)[number]; output: string; partial: string; input: string; before: Record<string, string> }> = []
         try {
-          let input: string
-          if (previous) {
-            input = join(base, previous, String(material.id))
-            if (!audioFiles(input).length) {
-              throw new AppError(500, ErrorCodes.preprocessFailed, '上一步的产出不在了，请重新发起清洗', { input })
-            }
-          } else {
-            // 第一步的输入是素材转成的 WAV。
-            input = join(base, 'input', String(material.id))
-            if (!existsSync(input)) {
-              await placeUnit(input, (partial) =>
-                toWav(material.path, join(partial, `${material.id}.wav`), media, { signal, onLine: log }),
-              )
-            }
+          for (const material of pending) {
+            if (signal.aborted) return
+            const output = join(base, step, String(material.id))
+            const partial = tempOf(output)
+            await rm(partial, { recursive: true, force: true })
+            await mkdir(partial, { recursive: true })
+            const input = await inputOf(material)
+            batch.push({ material, output, partial, input, before: readTexts(input) })
           }
-          log(`${provider.title}：${material.name}（第 ${finished + 1}/${materials.length} 份）`)
-          await runOne(input, output, (fraction) => progress((finished + fraction) / materials.length))
+          const files = batch.reduce((sum, item) => sum + audioFiles(item.input).length, 0)
+          log(`${provider.title}：${batch.length} 份素材，共 ${files} 个文件，一次做完`)
+          const result = await provider.runMany({
+            dataset: { id: dataset.id, characterId: dataset.characterId, language: dataset.language },
+            items: batch.map((item) => ({ materialId: item.material.id, input: item.input, output: item.partial, texts: item.before })),
+            signal,
+            progress: (fraction) => progress((finished + fraction * batch.length) / materials.length),
+            log,
+          })
+          if (signal.aborted) throw new Error('任务已中止')
+          for (const item of batch) {
+            const produced = producedOf(item.partial, provider.title)
+            const texts =
+              result?.texts?.[item.material.id] ??
+              Object.fromEntries(produced.filter((name) => name in item.before).map((name) => [name, item.before[name]!]))
+            await writeFile(join(item.partial, TEXTS), JSON.stringify(texts))
+            await rename(item.partial, item.output)
+            finished += 1
+            progress(finished / materials.length)
+          }
         } catch (error) {
+          for (const item of batch) await rm(item.partial, { recursive: true, force: true })
           if (signal.aborted) return
-          throw failure(error, provider, material)
+          // 一份素材的批次出错就说是这一份；多份放一起出错说不清是哪份，只说这一步出了什么，
+          // 不把整批算到第一份头上。
+          if (batch.length === 1) throw failure(error, provider, batch[0]!.material)
+          const details = error instanceof AppError ? error.details : {}
+          const failedAt = typeof details.materialId === 'number' ? details.materialId : null
+          const material = batch.find((item) => item.material.id === failedAt)?.material
+          if (material) throw failure(error, provider, material)
+          throw new AppError(500, ErrorCodes.preprocessFailed, `${provider.title}出错：${reasonOf(error)}`, {
+            ...details,
+            step: provider.id,
+          })
         }
-        finished += 1
-        progress(finished / materials.length)
+      } else {
+        for (const material of pending) {
+          if (signal.aborted) return
+          try {
+            const input = await inputOf(material)
+            log(`${provider.title}：${material.name}（第 ${finished + 1}/${materials.length} 份）`)
+            await runOne(input, join(base, step, String(material.id)), (fraction) => progress((finished + fraction) / materials.length))
+          } catch (error) {
+            if (signal.aborted) return
+            throw failure(error, provider, material)
+          }
+          finished += 1
+          progress(finished / materials.length)
+        }
       }
       if (signal.aborted) return
 

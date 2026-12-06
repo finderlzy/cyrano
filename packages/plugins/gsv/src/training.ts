@@ -164,7 +164,12 @@ export class GsvTrainer {
   // 先备好这一步要的模型（缺的下载，进度进任务日志），再停推理服务、开工作目录。
   private async withWorkspace<T>(models: string[], run: GsvTrainingRun, fn: (ws: ComputeWorkspace) => Promise<T>): Promise<T> {
     await this.runner.ensureAvailable()
-    await this.runner.compute().ensureModels(models, { onLine: run.onLine, signal: this.combined(run) })
+    // 下载占这一步的前四分之一；特征提取正好四步，第一步做完时进度也落在四分之一上，不会跳回去。
+    await this.runner.compute().ensureModels(models, {
+      onLine: run.onLine,
+      onProgress: (fraction) => run.onProgress?.(fraction * 0.25),
+      signal: this.combined(run),
+    })
     await this.runner.beforeTraining()
     return this.runner.compute().withWorkspace(fn)
   }

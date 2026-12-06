@@ -98,41 +98,43 @@ export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () =
           {notice}
         </div>
       ) : null}
-      <table className="table">
-        <thead>
-          <tr>
-            {editable ? <th /> : null}
-            <th>#</th>
-            <th>试听</th>
-            <th>文本</th>
-            <th>质检</th>
-            <th>校对</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {data?.items.map((slice) => (
-            <SliceRow
-              key={slice.id}
-              slice={slice}
-              editable={editable}
-              checked={checked.includes(slice.id)}
-              onCheck={(value) => setChecked((old) => (value ? [...old, slice.id] : old.filter((id) => id !== slice.id)))}
-              onPatch={(patch) => run(() => apiPatch(`/api/slices/${slice.id}`, patch))}
-              onReference={() =>
-                run(
-                  () =>
-                    apiRequest('/api/gsv/references', {
-                      method: 'POST',
-                      body: JSON.stringify({ characterId: dataset.characterId, sliceId: slice.id }),
-                    }),
-                  `第 ${slice.index} 段已登记为参考音频`,
-                )
-              }
-            />
-          ))}
-        </tbody>
-      </table>
+      <div className="table-scroll">
+        <table className="table">
+          <thead>
+            <tr>
+              {editable ? <th /> : null}
+              <th>#</th>
+              <th>试听</th>
+              <th>文本</th>
+              <th>质检</th>
+              <th>校对</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data?.items.map((slice) => (
+              <SliceRow
+                key={slice.id}
+                slice={slice}
+                editable={editable}
+                checked={checked.includes(slice.id)}
+                onCheck={(value) => setChecked((old) => (value ? [...old, slice.id] : old.filter((id) => id !== slice.id)))}
+                onPatch={(patch) => run(() => apiPatch(`/api/slices/${slice.id}`, patch))}
+                onReference={() =>
+                  run(
+                    () =>
+                      apiRequest('/api/gsv/references', {
+                        method: 'POST',
+                        body: JSON.stringify({ characterId: dataset.characterId, sliceId: slice.id }),
+                      }),
+                    `第 ${slice.index} 段已登记为参考音频`,
+                  )
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
       {data && data.total === 0 ? <p className="muted small">没有符合条件的切片。</p> : null}
       <div className="between">
         <span className="muted small" data-testid="slices-total">
@@ -181,7 +183,7 @@ function SliceRow({
         <div className="muted small">{formatDuration(slice.duration)}</div>
       </td>
       <td>
-        <audio controls preload="none" src={`/api/slices/${slice.id}/audio`} data-testid={`slice-audio-${slice.id}`} />
+        <audio className="slice-audio" controls preload="none" src={`/api/slices/${slice.id}/audio`} data-testid={`slice-audio-${slice.id}`} />
       </td>
       <td>
         {editable ? (

@@ -90,7 +90,16 @@ export function ModelsBlock() {
 
       {download && download.status !== 'idle' ? (
         <div className={`notice ${download.status === 'failed' ? 'notice-error' : 'notice-ok'}`} data-testid="models-log">
-          {download.status === 'done' ? '全部下载完成' : download.status === 'failed' ? `下载失败：${download.error}` : '正在下载'}
+          {download.status === 'done'
+            ? '全部下载完成'
+            : download.status === 'failed'
+              ? `下载失败：${download.error}`
+              : `正在下载 ${Math.round(download.progress * 100)}%`}
+          {download.status === 'running' ? (
+            <div className="progress" data-testid="models-download-progress">
+              <div className="progress-bar" style={{ width: `${Math.round(download.progress * 100)}%` }} />
+            </div>
+          ) : null}
           <pre className="small mono">{download.lines.slice(-8).join('\n')}</pre>
         </div>
       ) : null}

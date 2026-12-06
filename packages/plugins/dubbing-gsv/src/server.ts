@@ -51,6 +51,10 @@ export const plugin = {
       title: 'GSV 合成',
       description: '用角色的 GSV 模型和参考音频逐句合成；一批只启动一次推理服务。',
       check,
+      // 有模型和参考音频才能逐句合成；新建配音据此判断这几种材料现在能不能用。
+      ready(characterId) {
+        return ctx.gsvModel.listModels(characterId).length > 0 && ctx.gsvModel.listReferences(characterId).length > 0
+      },
       // 角色的默认模型；没有默认就用最新的。参考音频用最新的。
       defaults(characterId) {
         const models = ctx.gsvModel.listModels(characterId)

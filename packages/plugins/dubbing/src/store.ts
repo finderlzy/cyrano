@@ -37,7 +37,7 @@ import {
   type VoiceConversionSettings,
   type VoiceSourceScope,
 } from '@cyrano/shared'
-import { layoutSequential } from './layout'
+import { estimateDuration, layoutSequential } from './layout'
 import { resolveLineState, markOverlaps, staleLabel } from './state'
 
 export interface DubbingRow extends Record<string, unknown> {
@@ -640,6 +640,7 @@ export class DubbingStore {
         audioDuration: audioThere ? row.audio_duration : null,
         overlap: false,
         unavailableReason: state.state === 'stale' ? synthesizeReason : state.reason,
+        warning: this.shortWarning(row, scope, audioThere, state.state),
         taskId: row.task_id || null,
         error: row.error,
         updatedAt: row.updated_at,
@@ -648,6 +649,17 @@ export class DubbingStore {
       if (isScript) view.estimated = !audioThere || row.voice === 'silent'
       return { row, view, effectiveDuration: audioThere ? row.audio_duration : null }
     })
+  }
+
+  /**
+   * 生成好了、但比按字数估的短很多时的提示：多半是没念完（例如句首是英文字母的日语）。
+   * 只看逐句合成的句子；估出来的时长太短的句子不提示，免得把正常的短句说成没念完。
+   */
+  private shortWarning(row: LineRow, scope: VoiceSourceScope, audioThere: boolean, state: DubbingLineState): string | null {
+    if (!audioThere || scope !== 'line' || state !== 'ready') return null
+    const estimated = estimateDuration(row.text)
+    if (estimated < 1.5 || row.audio_duration === null) return null
+    return row.audio_duration < estimated * 0.5 ? '生成的音频比按字数估的短很多，可能没念完；试听一下，念错就改一下文字再生成。' : null
   }
 
   /** 这一句实际的出声方式：看来源是哪一类；来源插件关了就按合成时记下的。 */

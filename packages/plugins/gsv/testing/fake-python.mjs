@@ -10,7 +10,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { basename, join } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const args = process.argv.slice(2)
@@ -89,12 +89,25 @@ function inputDir() {
   return dir && existsSync(dir) && statSync(dir).isDirectory() ? dir : null
 }
 
+// 输入目录里的文件，按相对路径列出来；子目录递归，键写成“子目录/文件名”。
+function walkInput(dir, base = dir) {
+  const found = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) found.push(...walkInput(full, base))
+    else found.push(relative(base, full).replaceAll('\\', '/'))
+  }
+  return found.sort()
+}
+
 // failFiles 里 { 脚本名: [文件名] }：输入目录里有这些文件，这个脚本就失败，用来造“某一份素材出错”。
+// 写文件名（不写子目录）也认，批量识别时输入是按素材分目录的。
 function failOnBadFile() {
   const bad = behaviour.failFiles?.[name]
   const dir = inputDir()
   if (!bad || !dir) return
-  const hit = readdirSync(dir).find((file) => bad.includes(file))
+  const hit = walkInput(dir).find((file) => bad.includes(file) || bad.includes(basename(file)))
   if (hit) throw new Error(`cannot process ${hit} (fake)`)
 }
 
@@ -111,7 +124,7 @@ function record() {
   const read = (file) => (file && existsSync(file) ? readFileSync(file, 'utf8') : undefined)
   const config = read(option(args, '--config') ?? option(args, '--config_file'))
   const dir = inputDir()
-  const inputs = dir ? readdirSync(dir).filter((file) => !file.startsWith('.')).sort() : undefined
+  const inputs = dir ? walkInput(dir) : undefined
   const call = { script: name, args, env, cwd: process.cwd(), list: read(process.env.inp_text), config: config ? JSON.parse(config) : undefined, inputs }
   appendFileSync(join(gsvDir, 'fake-calls.jsonl'), `${JSON.stringify(call)}\n`)
 }

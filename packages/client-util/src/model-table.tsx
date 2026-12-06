@@ -98,7 +98,9 @@ export function EngineModelTable({
               </div>
             ) : (
               <>
-                <div data-testid={`${prefix}-model-name-${model.id}`}>{model.name}</div>
+                <div className="model-name" title={model.name} data-testid={`${prefix}-model-name-${model.id}`}>
+                  {model.name}
+                </div>
                 <div className="muted small">{model.detail}</div>
               </>
             )}

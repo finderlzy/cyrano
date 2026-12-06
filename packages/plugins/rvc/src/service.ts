@@ -159,7 +159,12 @@ export class RvcManager {
     const compute = this.options.compute()
     if (!compute.available('rvc')) throw new AppError(409, ErrorCodes.environmentNotReady, 'RVC 环境尚未就绪')
     // 变声要 hubert；量输入音高总用 rmvpe。
-    await compute.ensureModels(['rvc/hubert', 'rvc/rmvpe'], { onLine: input.onLine, signal: input.signal })
+    await compute.ensureModels(['rvc/hubert', 'rvc/rmvpe'], {
+      onLine: input.onLine,
+      // 下载占前 5%，量音高和变声占剩下的。
+      onProgress: (fraction) => input.onProgress?.(fraction * 0.05),
+      signal: input.signal,
+    })
     return compute.withWorkspace(async (workspace) => {
       await workspace.upload('input.audio', input.audio)
       const inputPitchMedian = await this.measurePitch(workspace, input)

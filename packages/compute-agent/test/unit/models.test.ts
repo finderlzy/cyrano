@@ -173,13 +173,15 @@ describe('下载', () => {
     expect(existsSync(cached('a.bin.part'))).toBe(false)
   })
 
-  it('断点续传：有下了一半的临时文件就从那里接着下（Range），只取剩下的字节', async () => {
+  it('断点续传：有下了一半的临时文件就从那里接着下（Range），只取剩下的字节；日志里写明是接着下', async () => {
     routes.set(msPath('sub/b.bin'), B)
     mkdirSync(cached('sub'), { recursive: true })
     writeFileSync(cached('sub', 'b.bin.part'), B.subarray(0, 8))
-    await store().ensure(['gsv/test#second'])
+    const lines: string[] = []
+    await store().ensure(['gsv/test#second'], { onLine: (line) => lines.push(line) })
     expect(readFileSync(cached('sub', 'b.bin'))).toEqual(B)
     expect(requests.find((item) => item.path === msPath('sub/b.bin'))!.range).toBe('bytes=8-')
+    expect(lines.join('\n')).toMatch(/从已有的 .*接着下/)
   })
 
   it('来源按范围取时状态码回 200、只在 Content-Range 里说明是哪一段（ModelScope 的小文件）：照样接着下，不当成整个文件', async () => {

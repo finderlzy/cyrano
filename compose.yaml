@@ -9,7 +9,7 @@ name: cyrano
 
 services:
   server:
-    image: finderlzy/cyrano-server:0.1.0
+    image: finderlzy/cyrano-server:0.2.0
     ports:
       - "127.0.0.1:3000:3000"
     environment:
@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
 
   compute:
-    image: finderlzy/cyrano-compute:0.1.0
+    image: finderlzy/cyrano-compute:0.2.0
     # 训练加载数据要用共享内存，docker 默认的 64MB 不够，批一大就卡住。
     shm_size: 2g
     volumes:

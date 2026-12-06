@@ -1,6 +1,6 @@
 // 推理页用的逻辑和显示文字，与界面分开，方便单独测试。
 import { ApiError } from '@cyrano/client-util'
-import type { InferenceLanguage, InferenceParam, Language } from '@cyrano/shared'
+import type { InferenceLanguage, InferenceParam } from '@cyrano/shared'
 
 /** 默认选中：沿用上次的选择；上次的已经不在了或没有上次，选第一个。 */
 export function defaultSelection(items: Array<{ id: number }>, last: number | null): number | null {
@@ -49,7 +49,7 @@ export function trialModelChoice(models: Array<{ id: number; isDefault: boolean 
   return models[0]?.id ?? null
 }
 
-/** 试听的例句：按角色的素材语言给一句。 */
-export function trialSentence(language: Language): string {
+/** 试听的例句：按选的语言给一句；自动识别时给一句中文。 */
+export function trialSentence(language: InferenceLanguage): string {
   return language === 'ja' ? '今日はいい天気ですね。' : '今天天气真好。'
 }

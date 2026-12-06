@@ -170,6 +170,8 @@ export interface ModelStoreOptions {
 interface InFlight {
   promise: Promise<void>
   listeners: Set<(line: string) => void>
+  /** 每个文件下到多少字节，报给所有在等的调用方。 */
+  byteListeners: Set<(done: number) => void>
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
@@ -291,7 +293,10 @@ export class ModelStore {
    * 确保这些模型的文件都在，缺的下载。进度和失败原因写进 onLine。
    * 任一文件所有来源都失败就抛 ModelDownloadError；别的文件会继续下完，不白费。
    */
-  async ensure(refs: string[], options: { onLine?: (line: string) => void; signal?: AbortSignal } = {}): Promise<void> {
+  async ensure(
+    refs: string[],
+    options: { onLine?: (line: string) => void; onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+  ): Promise<void> {
     const log = options.onLine ?? (() => undefined)
     const wanted = new Map<string, { env: string; name: string; file: ModelFileSpec }>()
     for (const text of refs) {
@@ -303,6 +308,17 @@ export class ModelStore {
     const total = missing.reduce((sum, [, item]) => sum + item.file.size, 0)
     log(`要下载 ${missing.length} 个模型文件，共 ${mb(total)}`)
 
+    // 整批的进度按字节算：各文件已经下到多少加起来除以总数，界面上的百分比和剩余时间才有意义。
+    const downloaded = new Map<string, number>()
+    let reported = -1
+    const report = () => {
+      if (!options.onProgress) return
+      const sum = [...downloaded.values()].reduce((all, value) => all + value, 0)
+      const percent = Math.floor((total ? Math.min(1, sum / total) : 1) * 100)
+      if (percent === reported) return
+      reported = percent
+      options.onProgress(percent / 100)
+    }
     const failures: string[] = []
     const waits = missing.map(([key, item]) => {
       let flight = this.inflight.get(key)
@@ -310,16 +326,35 @@ export class ModelStore {
         log(`${key} 已经有别的任务在下，等它下完`)
       } else {
         const listeners = new Set<(line: string) => void>()
-        const promise = this.download(item.env, item.name, item.file, key, (line) => listeners.forEach((fn) => fn(line))).finally(() =>
-          this.inflight.delete(key),
-        )
-        flight = { promise, listeners }
+        const byteListeners = new Set<(done: number) => void>()
+        const promise = this.download(
+          item.env,
+          item.name,
+          item.file,
+          key,
+          (line) => listeners.forEach((fn) => fn(line)),
+          (bytes) => byteListeners.forEach((fn) => fn(bytes)),
+        ).finally(() => {
+          byteListeners.clear()
+          this.inflight.delete(key)
+        })
+        flight = { promise, listeners, byteListeners }
         this.inflight.set(key, flight)
       }
       flight.listeners.add(log)
-      return flight.promise.catch((error: unknown) => {
-        failures.push(error instanceof Error ? error.message : String(error))
+      // 同一文件有几个任务在等时，字节数由正在下的那一份统一报给所有等的人。
+      flight.byteListeners.add((bytes) => {
+        downloaded.set(key, Math.min(item.file.size, bytes))
+        report()
       })
+      return flight.promise
+        .then(() => {
+          downloaded.set(key, item.file.size)
+          report()
+        })
+        .catch((error: unknown) => {
+          failures.push(error instanceof Error ? error.message : String(error))
+        })
     })
     const done = Promise.all(waits)
     const aborted = new Promise<never>((_, reject) => {
@@ -331,7 +366,14 @@ export class ModelStore {
   }
 
   // 下一个文件：按来源顺序试，成功就改成正式名。
-  private async download(env: string, name: string, file: ModelFileSpec, key: string, log: (line: string) => void): Promise<void> {
+  private async download(
+    env: string,
+    name: string,
+    file: ModelFileSpec,
+    key: string,
+    log: (line: string) => void,
+    onBytes?: (done: number) => void,
+  ): Promise<void> {
     const spec = this.spec(env, name)
     const final = this.cachePath(env, name, file)
     const part = `${final}.part`
@@ -344,7 +386,7 @@ export class ModelStore {
       for (let attempt = 1; attempt <= attempts; attempt++) {
         log(`下载 ${key}（${mb(file.size)}），来源 ${candidate.label}${attempt > 1 ? `，第 ${attempt} 次` : ''}`)
         try {
-          await this.fetchInto(candidate, file, part, key, log)
+          await this.fetchInto(candidate, file, part, key, log, onBytes)
           await this.verify(part, file)
           await rename(part, final)
           log(`${key} 下载完成`)
@@ -372,11 +414,20 @@ export class ModelStore {
   }
 
   // 把来源的内容写进 part：直接下载的接着已有的字节续传，zip 包里的文件整个重来。
-  private async fetchInto(candidate: Candidate, file: ModelFileSpec, part: string, key: string, log: (line: string) => void): Promise<void> {
+  private async fetchInto(
+    candidate: Candidate,
+    file: ModelFileSpec,
+    part: string,
+    key: string,
+    log: (line: string) => void,
+    onBytes?: (done: number) => void,
+  ): Promise<void> {
     const signal = this.closed.signal
     let lastLog = 0
     const interval = this.options.logIntervalMs ?? 2000
     const progress = (done: number) => {
+      // 总进度每一块都更新，日志按间隔写，免得刷屏。
+      onBytes?.(done)
       const now = Date.now()
       if (now - lastLog < interval) return
       lastLog = now
@@ -391,7 +442,14 @@ export class ModelStore {
       await rm(part, { force: true })
       have = 0
     }
-    if (have === file.size) return
+    if (have === file.size) {
+      onBytes?.(have)
+      return
+    }
+    if (have > 0) {
+      log(`${key} 从已有的 ${mb(have)} 接着下`)
+      onBytes?.(have)
+    }
     const response = await this.fetchFn(candidate.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal, redirect: 'follow' })
     // ModelScope 的小文件按范围取时状态码还是 200，只在 Content-Range 里说明是哪一段：以 Content-Range 为准。
     const served = /bytes (\d+)-/.exec(response.headers.get('content-range') ?? '')?.[1]
@@ -399,6 +457,7 @@ export class ModelStore {
       if (Number(served) !== have) throw new Error('服务器返回的续传位置不对')
     } else if (response.status === 200) {
       // 服务器不认 Range：丢掉已有的重新写。
+      if (have > 0) log(`${candidate.label} 不认断点续传，这个文件从头下`)
       have = 0
     } else {
       await response.body?.cancel().catch(() => undefined)

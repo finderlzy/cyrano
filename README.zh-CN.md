@@ -32,9 +32,10 @@
 
 | 项目 | 要求 |
 |---|---|
-| 系统 | Ubuntu 22.04、24.04（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
+| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
 | 显卡 | NVIDIA 显卡，驱动 570 以上 |
-| 磁盘 | 至少留出 30 GB：计算容器的镜像下载约 5.7 GB、解开后约 18 GB，服务器容器的镜像约 1 GB，模型全部下完约 8 GB |
+| 容器工具包 | NVIDIA Container Toolkit。默认路线必需；装不上就按第 4 步的备选路线，要另外装 Git、Node 24、pnpm，并 clone 整个仓库 |
+| 磁盘 | 至少留出 40 GB：计算容器的镜像下载约 5.7 GB、解开后约 18 GB，服务器容器的镜像约 1 GB，模型全部下完约 8 GB，拉取和构建时还有临时占用 |
 
 用 Ubuntu 的看 1.1，用 Windows 的看 1.2。
 
@@ -127,13 +128,23 @@ sudo nvidia-ctk runtime configure --runtime=docker
 sudo systemctl restart docker
 ```
 
-检查，能看到和本机 `nvidia-smi` 一样的显卡表格就装好了：
+先确认 Docker 已经认得 `nvidia` 这个 runtime：
 
 ```bash
-docker run --rm --runtime=nvidia --gpus all ubuntu nvidia-smi
+docker info | grep -i runtime
 ```
 
-建议一定装上。实在装不上的也能用，但要另外取得代码、装 Node 和 pnpm，见第 4 步的“没装容器工具包时”。
+列出的 Runtimes 里有 `nvidia` 才算配置生效。再用容器试显卡：
+
+```bash
+docker run --rm --gpus all ubuntu nvidia-smi
+```
+
+能看到和本机 `nvidia-smi` 一样的显卡表格就装好了。
+
+报 `unknown or invalid runtime name: nvidia` 说明容器工具包没装好或 Docker 没重启，回到本节重装一遍，再 `sudo systemctl restart docker`。
+
+默认路线要求装上这个工具包。不想装或实在装不上，直接跳到第 4 步的“没装容器工具包时”；代价是要 clone 整个仓库，并装 Git、Node 24 和 pnpm。
 
 #### 1.2 Windows
 
@@ -441,7 +452,7 @@ pnpm compute:wheels
 pnpm compute:image
 ```
 
-第一条做服务器容器的镜像；第二条把计算容器要用的 pip 包下到本地（约 4.5 GB）；第三条先核对材料，缺什么会直接说出来，核对通过再做计算容器的镜像。
+第一条做服务器容器的镜像；第二条把计算容器要用的 pip 包下到本地（约 4.5 GB）；第三条先核对材料，缺什么会直接说出来，核对通过再做计算容器的镜像。第三条要联网装一个 curl 进计算镜像（排错时在容器里试网络用），其余包都从本地的材料取。
 
 国内网络慢时，换成国内软件源再跑。下面用的是中科大和 npmmirror 的源，换成别的镜像站也行。`--apt` 要用 http 地址：装包前镜像里还没有根证书，用 https 会失败；包本身有签名校验。
 
@@ -454,7 +465,7 @@ pnpm compute:wheels -- --pypi https://mirrors.ustc.edu.cn/pypi/simple
 ```
 
 ```bash
-pnpm compute:image -- --conda-mirror https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge
+pnpm compute:image -- --conda-mirror https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge --apt http://mirrors.ustc.edu.cn
 ```
 
 ### 第 5 步：启动

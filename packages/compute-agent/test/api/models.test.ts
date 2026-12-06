@@ -95,6 +95,8 @@ describe('模型接口', () => {
     const job = await finish(((await response.json()) as { id: string }).id)
     expect(job.status).toBe('done')
     expect(job.all.join('\n')).toMatch(/下载完成/)
+    // 总进度按字节报，下完是满的。
+    expect(job.progress).toBe(1)
     expect(readFileSync(join(dir, 'env-root', 'models', 'weights', 'w.bin'))).toEqual(DATA)
     expect((await get('/models')).models[0].files[0].present).toBe(true)
 

@@ -65,6 +65,19 @@ describe('explainTaskError：常见错误写成人话和下一步', () => {
     expect(slow.what).toBe('训练出错：连不上计算端')
   })
 
+  it('模型下载失败：说的是模型没下来、检查网络，不说成连不上计算端', () => {
+    const explained = explainTaskError(
+      failed({
+        code: 'model_download_failed',
+        message: '模型没能下载：gsv/pretrained/v2Pro/s2Gv2Pro.pth：所有来源都失败（ModelScope：fetch failed；hf-mirror：fetch failed）',
+      }),
+    )!
+    expect(explained.what).toBe('训练出错：模型没能下载下来')
+    expect(explained.next).toContain('网络')
+    expect(explained.what).not.toContain('计算端')
+    expect(explained.known).toBe(true)
+  })
+
   it('文件格式不对', () => {
     const explained = explainTaskError(
       failed(

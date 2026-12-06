@@ -329,6 +329,10 @@ export function renderDockerfile(definitions: EnvironmentDefinition[], plan: Bas
     'FROM node:24-slim AS node',
     '',
     'FROM ubuntu:24.04',
+    // 容器里排错常用 curl 试网络。基础镜像里没有，装一次随镜像留着；换软件源用 --apt（地址要用 http）。
+    'ARG APT_MIRROR=',
+    'RUN if [ -n "$APT_MIRROR" ]; then sed -i "s#http://archive.ubuntu.com#${APT_MIRROR}#g; s#http://security.ubuntu.com#${APT_MIRROR}#g" /etc/apt/sources.list.d/ubuntu.sources; fi',
+    'RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*',
     'COPY micromamba /usr/local/bin/micromamba',
     'RUN chmod +x /usr/local/bin/micromamba',
     // 基础镜像里没有根证书，micromamba 走 https 取包要用；用构建机上的那份。

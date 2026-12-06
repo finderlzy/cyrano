@@ -218,6 +218,11 @@ export function LinePanel({
             {line.unavailableReason}
           </p>
         ) : null}
+        {line.warning ? (
+          <p className="dub-bad small" data-testid="line-warning">
+            {line.warning}
+          </p>
+        ) : null}
         {line.error ? <LineFailure error={line.error} /> : null}
         {usable && line.category !== 'silent' ? (
           <div className="dub-actions">

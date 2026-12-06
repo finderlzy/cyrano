@@ -2,6 +2,7 @@
 
 用法：
   asr.py --input 目录 --output 结果.json --language zh|ja --engine funasr|whisper --model 模型目录 [--vad 目录 --punc 目录] [--segments]
+输入目录可以带子目录，子目录里的文件键写成“子目录/文件名”。
 结果：JSON 对象，键是文件名，值是识别出的文本；没识别出来的为空字符串。
 加 --segments 时值改为分句列表 [{"start": 秒, "end": 秒, "text": 文字}]，供配音生成台词用。
 进度：每识别完一段打印一行 “progress 0.xx”。
@@ -45,7 +46,16 @@ def duration_of(path):
         return wav.getnframes() / wav.getframerate()
 
 
-files = sorted(name for name in os.listdir(args.input) if not name.startswith("."))
+# 输入可以按素材分目录（键写成“素材编号/文件名”），清洗时一次识别多份素材用；顶层直接放文件的老用法不变。
+files = []
+for base, dirs, names in os.walk(args.input):
+    dirs[:] = sorted(name for name in dirs if not name.startswith("."))
+    for name in sorted(names):
+        if name.startswith("."):
+            continue
+        full = os.path.join(base, name)
+        files.append((os.path.relpath(full, args.input).replace(os.sep, "/"), full))
+files.sort()
 
 if args.engine == "funasr":
     from funasr import AutoModel
@@ -94,9 +104,9 @@ else:
 
 
 texts = {}
-for index, name in enumerate(files):
+for index, (name, path) in enumerate(files):
     try:
-        result = recognize(os.path.join(args.input, name))
+        result = recognize(path)
         texts[name] = result if args.segments else result.strip()
     except Exception:
         # 配音只识别一条音轨，失败就让脚本失败，不当成没有台词。
@@ -105,7 +115,7 @@ for index, name in enumerate(files):
         # 一段识别失败不拖累其他段，文本留空，校对时会提示“文本为空”。
         traceback.print_exc()
         texts[name] = [] if args.segments else ""
-    print(f"progress {(index + 1) / len(files):.4f}", flush=True)
+    print(f"progress {(index + 1) / max(1, len(files)):.4f}", flush=True)
 
 with open(args.output, "w", encoding="utf-8") as f:
     json.dump(texts, f, ensure_ascii=False)

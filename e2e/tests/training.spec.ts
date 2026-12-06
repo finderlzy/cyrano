@@ -480,7 +480,7 @@ test('清洗中途对某个文件出错：红字写明哪一步哪个文件，�
   await expect(page.getByTestId('step-state-asr')).toHaveText('完成')
   await expect(page.getByTestId('step-state-dereverb')).toHaveText('完成')
   const ran = (await control('/calls?inputs')).slice(before) as Array<{ script: string; inputs: string[] }>
-  expect(ran.map((call) => call.script)).toEqual(['dereverb.py', 'slice.py', 'slice.py', 'asr.py', 'asr.py'])
+  expect(ran.map((call) => call.script)).toEqual(['dereverb.py', 'slice.py', 'slice.py', 'asr.py'])
   expect(ran[0]!.inputs).toEqual([`${secondId}.wav`])
   await expect(page.getByTestId('step-clean')).not.toHaveAttribute('data-state', 'error')
   await expect(page.getByTestId(`character-status-${id}`)).not.toContainText('清洗出错')
@@ -500,7 +500,7 @@ test('清洗出错后跳过去混响：这一步从任务里去掉、标已跳�
   const { taskId } = (await api('GET', `/api/datasets/${dataset}`)).body
   const task = (await api('GET', `/api/tasks/${taskId}`)).body
   expect(task.steps.map((step: { id: string }) => step.id)).toEqual(['separate', 'slice', 'asr'])
-  expect((await control('/calls')).slice(before)).toEqual(['slice.py', 'slice.py', 'asr.py', 'asr.py'])
+  expect((await control('/calls')).slice(before)).toEqual(['slice.py', 'slice.py', 'asr.py'])
   await expect(page.getByTestId(`character-status-${id}`)).not.toContainText('清洗出错')
   expect((await api('GET', `/api/datasets/${dataset}`)).body).toMatchObject({ sliceCount: 5, pendingMaterialCount: 0 })
 })
@@ -576,15 +576,15 @@ test('导入已清洗好的音频（给 TTS 用）：先列出文件再确认；
   await page.getByTestId('import-material-confirm').click()
   await expect(page.getByTestId('import-material-dialog')).toHaveCount(0)
 
-  // 版本号第二段加 1；只识别，没有去背景音、去混响、切片；导入的两份各识别一次。
+  // 版本号第二段加 1；只识别，没有去背景音、去混响、切片；导入的两份一次识别完。
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.1.0')
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('step-summary-clean')).toContainText('2 条切片，2 条没校对')
-  expect((await control('/calls')).slice(before)).toEqual(['asr.py', 'asr.py'])
+  expect((await control('/calls')).slice(before)).toEqual(['asr.py'])
   const slices = (await api('GET', `/api/datasets/${dataset.id}/slices`)).body.items
   expect(slices.map((slice: { text: string; reviewed: boolean }) => [slice.text, slice.reviewed])).toEqual([
     ['第1句funasr', false],
-    ['第1句funasr', false],
+    ['第2句funasr', false],
   ])
   // 没有“等着常规清洗”的素材：没有开始清洗按钮。
   await expect(page.getByTestId('preprocess-start')).toHaveCount(0)
@@ -716,7 +716,7 @@ test('不清洗，直接用这些素材（给 TTS 用）：只做识别，之后
   await expect(page.getByTestId('use-direct-dialog')).toHaveCount(0)
   await expect(page.getByTestId('step-summary-clean')).toContainText('2 条切片，2 条没校对')
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.2.0')
-  expect((await control('/calls')).slice(before)).toEqual(['asr.py', 'asr.py'])
+  expect((await control('/calls')).slice(before)).toEqual(['asr.py'])
   await openStep(page, 'clean')
   await page.getByTestId('review-complete').click()
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'done')

@@ -32,9 +32,10 @@ The whole service runs in two Docker containers: the server container holds the 
 
 | Item | Requirement |
 |---|---|
-| OS | Ubuntu 22.04 or 24.04 (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
+| OS | Ubuntu 22.04, 24.04 or 26.04 (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
 | GPU | NVIDIA GPU, driver 570 or later |
-| Disk | At least 30 GB free: the compute image is about 5.7 GB to download and about 18 GB unpacked, the server image is about 1 GB, and all models together are about 8 GB |
+| Container toolkit | NVIDIA Container Toolkit. Required for the default route; without it, follow the alternative in step 4, which needs Git, Node 24, pnpm and a clone of the whole repository |
+| Disk | At least 40 GB free: the compute image is about 5.7 GB to download and about 18 GB unpacked, the server image is about 1 GB, all models together are about 8 GB, plus temporary space while pulling and building |
 
 Ubuntu users see 1.1; Windows users see 1.2.
 
@@ -127,13 +128,23 @@ sudo nvidia-ctk runtime configure --runtime=docker
 sudo systemctl restart docker
 ```
 
-Check. If you see the same GPU table as running `nvidia-smi` on the host, it is installed:
+First make sure Docker knows the `nvidia` runtime:
 
 ```bash
-docker run --rm --runtime=nvidia --gpus all ubuntu nvidia-smi
+docker info | grep -i runtime
 ```
 
-Installing it is strongly recommended. If you really cannot, Cyrano still works, but you need to get the code and install Node and pnpm; see "Without the Container Toolkit" in step 4.
+The Runtimes list must contain `nvidia`. Then try the GPU in a container:
+
+```bash
+docker run --rm --gpus all ubuntu nvidia-smi
+```
+
+If you see the same GPU table as running `nvidia-smi` on the host, it is installed.
+
+An `unknown or invalid runtime name: nvidia` error means the toolkit is not installed properly or Docker was not restarted; reinstall this section and run `sudo systemctl restart docker`.
+
+The default route requires the toolkit. If you do not want to install it, or cannot, go straight to "Without the Container Toolkit" in step 4; the cost is cloning the whole repository and installing Git, Node 24 and pnpm.
 
 #### 1.2 Windows
 
@@ -441,7 +452,7 @@ pnpm compute:wheels
 pnpm compute:image
 ```
 
-The first builds the server image; the second downloads the pip packages the compute container needs (about 4.5 GB); the third checks the materials first, tells you exactly what is missing, and builds the compute image once the check passes.
+The first builds the server image; the second downloads the pip packages the compute container needs (about 4.5 GB); the third checks the materials first, tells you exactly what is missing, and builds the compute image once the check passes. The third needs the network to install curl into the compute image (for trying connections inside the container when debugging); everything else comes from the local materials.
 
 If downloads are slow in mainland China, switch to domestic mirrors. The ones below are USTC and npmmirror; other mirrors work too. `--apt` must use an http address: the image has no root certificates before packages are installed, so https fails; the packages themselves are signature-checked.
 
@@ -454,7 +465,7 @@ pnpm compute:wheels -- --pypi https://mirrors.ustc.edu.cn/pypi/simple
 ```
 
 ```bash
-pnpm compute:image -- --conda-mirror https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge
+pnpm compute:image -- --conda-mirror https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge --apt http://mirrors.ustc.edu.cn
 ```
 
 ### Step 5: Start

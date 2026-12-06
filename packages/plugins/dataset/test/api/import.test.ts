@@ -51,13 +51,13 @@ describe('给 TTS 用（purpose=tts）：从识别开始', () => {
     expect(task.belongsTo).toEqual({ type: 'character', id: dataset.characterId })
     expect((await h.waitTask(task.id)).status).toBe('succeeded')
 
-    // 只跑了识别（每份音频一次）：没有去背景音、去混响，也没有再切片。
-    expect(readFakeCalls(h.root).slice(before).map((call) => call.script)).toEqual(['asr.py', 'asr.py'])
+    // 只跑了识别，而且两份音频一次做完（识别模型只加载一次）：没有去背景音、去混响，也没有再切片。
+    expect(readFakeCalls(h.root).slice(before).map((call) => call.script)).toEqual(['asr.py'])
     const done = await h.dataset(dataset.characterId)
     expect(done).toMatchObject({ sliceCount: 2, keptSliceCount: 2, unreviewedCount: 2, pendingMaterialCount: 0, version: '1.1.0' })
     const slices = await slicesOf(dataset.id)
-    // 替身按每次识别里的先后编号，每份音频各识别一次。
-    expect(slices.map((slice) => slice.text)).toEqual(['第1句funasr', '第1句funasr'])
+    // 替身按这一批里的先后编号。
+    expect(slices.map((slice) => slice.text)).toEqual(['第1句funasr', '第2句funasr'])
     expect(slices.every((slice) => !slice.reviewed && slice.duration > 2.9)).toBe(true)
     const materials = (await h.request(`/api/datasets/${dataset.id}/materials`)).body
     expect(materials.map((item: { name: string; cleaned: boolean }) => [item.name, item.cleaned])).toEqual([
@@ -92,7 +92,7 @@ describe('给 TTS 用（purpose=tts）：从识别开始', () => {
     const before = readFakeCalls(h.root).length
     expect((await h.send('POST', `/api/tasks/${failed.id}/retry`)).status).toBe(202)
     expect((await h.waitTask(failed.id)).status).toBe('succeeded')
-    expect(readFakeCalls(h.root).slice(before).map((call) => call.inputs)).toEqual([[`${first + 1}.wav`]])
+    expect(readFakeCalls(h.root).slice(before).map((call) => call.inputs)).toEqual([[`${first + 1}/${first + 1}.wav`]])
     expect(await h.dataset(dataset.characterId)).toMatchObject({ sliceCount: 2, unreviewedCount: 2 })
   })
 

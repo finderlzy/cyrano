@@ -130,11 +130,14 @@ export interface ComputeService {
   /** 各按需下载的模型有没有下好。 */
   models(): Promise<ComputeModelStatus[]>
   /**
-   * 确保这些模型都在缓存里（引用，如 gsv/pretrained#bert），缺的下载；进度和失败原因写进 onLine。
+   * 确保这些模型都在缓存里（引用，如 gsv/pretrained#bert），缺的下载；日志写进 onLine，总进度写进 onProgress。
    * 下不下来抛 502 model_download_failed。
    * 为某个工作目录下载时给 workspace，下载期间计算端不会把它当成没人用而清掉。
    */
-  ensureModels(refs: string[], options?: { onLine?: (line: string) => void; signal?: AbortSignal; workspace?: string }): Promise<void>
+  ensureModels(
+    refs: string[],
+    options?: { onLine?: (line: string) => void; onProgress?: (fraction: number) => void; signal?: AbortSignal; workspace?: string },
+  ): Promise<void>
   /** 让这个文件进模型缓存，返回那一侧的路径。已缓存的不重传。 */
   cache(file: string): Promise<string>
   /** 确保常驻进程在跑；空闲停下后再要会重新起。环境不可用抛 409 environment_not_ready。 */

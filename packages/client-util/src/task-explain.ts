@@ -35,6 +35,12 @@ const causes: Cause[] = [
     match: /No space left on device|ENOSPC|disk quota exceeded|磁盘.{0,4}(已满|满了|不足)/i,
   },
   {
+    // 要先于“连不上计算端”：下载失败的信息里也带着 fetch failed，但计算容器其实好好的。
+    what: '模型没能下载下来',
+    next: '检查网络或代理后重试；已经下好的部分不用重下。',
+    match: /模型没能下载|模型下载失败|ModelDownloadError/,
+  },
+  {
     what: '连不上计算端',
     next: '确认计算容器已经启动（设置页可以重新检测），再重试。',
     match: /ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENOTFOUND|ETIMEDOUT|socket hang up|fetch failed|计算容器|计算端/i,

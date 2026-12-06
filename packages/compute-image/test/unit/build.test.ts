@@ -497,13 +497,19 @@ describe('Dockerfile', () => {
     expect(text).toMatch(/--no-binary opencc/)
   })
 
-  it('模型不进镜像：没有复制底模、分离模型、识别模型、RVC 模型的层，镜像里也不下载', () => {
+  it('模型不进镜像：没有复制底模、分离模型、识别模型、RVC 模型的层，镜像里也不下载模型', () => {
     const copied = lines.filter((line) => /^COPY models\//.test(line))
     for (const model of ['pretrained', 'g2pw', 'uvr5', 'asr', 'hubert', 'rmvpe', 'pretrained_v2']) {
       expect(copied.some((line) => line.startsWith(`COPY models/`) && line.split(' ')[1]!.endsWith(`/${model}`)), model).toBe(false)
     }
     expect(text).not.toMatch(/pretrained_models|uvr5|faster-whisper|hubert_base|rmvpe\.pt/)
-    expect(text).not.toMatch(/huggingface|modelscope\.cn|hf-mirror|curl|wget/)
+    expect(text).not.toMatch(/huggingface|modelscope\.cn|hf-mirror|wget/)
+  })
+
+  it('镜像里带 curl：容器里试网络、照着 README 排错时用得上；换软件源用构建参数 APT_MIRROR', () => {
+    expect(lines.some((line) => /apt-get install .*\bcurl\b/.test(line))).toBe(true)
+    expect(text).toMatch(/ARG APT_MIRROR=/)
+    expect(text).toContain('/etc/apt/sources.list.d/ubuntu.sources')
   })
 
   it('只有装在 Python 环境目录里的小数据（NLTK 数据、日语词典）随镜像走', () => {

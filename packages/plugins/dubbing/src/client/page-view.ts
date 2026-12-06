@@ -13,11 +13,12 @@ export interface LineStatus {
 }
 
 // 沿用六种状态，界面上把“已过期”叫“需要重新生成”；上次合成出错压过别的状态。
-export function lineStatus(line: Pick<DubbingLine, 'state' | 'error' | 'staleLabel' | 'unavailableReason'>): LineStatus {
+export function lineStatus(line: Pick<DubbingLine, 'state' | 'error' | 'staleLabel' | 'unavailableReason' | 'warning'>): LineStatus {
   if (line.error) return { label: '出错', tone: 'danger', reason: line.error }
   switch (line.state) {
     case 'ready':
-      return { label: '已生成', tone: 'ok', reason: null }
+      // 生成好了但听着可能不对，例如比按字数估的短很多：标记还是“已生成”，颜色和旁边的小字提醒一下。
+      return line.warning ? { label: '已生成', tone: 'warn', reason: line.warning } : { label: '已生成', tone: 'ok', reason: null }
     case 'stale':
       return { label: '需要重新生成', tone: 'warn', reason: line.staleLabel }
     case 'synthesizing':

@@ -39,6 +39,10 @@ export const plugin = {
       description: '用角色的 RVC 模型把自己的声音变成角色的声音：整条音轨变一次，按句切开。',
       scope: 'track',
       check,
+      // 有变声模型才能整条音轨变声；新建配音据此判断变声材料现在能不能用。
+      ready(characterId) {
+        return ctx.rvcModel.listModels(characterId).length > 0
+      },
       // 角色的默认变声模型；没有默认就用最新的（列表里新的在前）。
       defaults(characterId) {
         const models = ctx.rvcModel.listModels(characterId)

@@ -123,6 +123,54 @@ export const plugin = {
           await rm(tmp, { recursive: true, force: true })
         }
       },
+      // 一次识别多份素材：脚本只起一次，识别模型只加载一次。
+      // 逐份各起一次的话，几百段切片每段都要等模型加载，整批要花一两个小时。
+      async runMany(batch) {
+        const tmp = await mkdtemp(join(tmpdir(), 'cyrano-asr-'))
+        try {
+          const result = join(tmp, 'texts.json')
+          await ctx.compute.withWorkspace(async (ws) => {
+            for (const item of batch.items) {
+              await ws.uploadDir(`in/${item.materialId}`, item.input, { exclude: (path) => path.split('/').some((part) => part.startsWith('.')) })
+            }
+            await ws.uploadDir('code', scripts, { exclude: (path) => path.includes('__pycache__') })
+            const run = await ws.run({
+              environment: 'clean',
+              script: { path: 'code/asr.py' },
+              args: ['--input', '{{workspace}}/in', '--output', '{{workspace}}/texts.json', '--language', batch.dataset.language, ...asrModels[batch.dataset.language]],
+              models: asrModelRefs[batch.dataset.language],
+              signal: batch.signal,
+              onLine: batch.log,
+              onProgress: batch.progress,
+            })
+            if (run.code !== 0) {
+              throw new AppError(500, ErrorCodes.preprocessFailed, '语音识别脚本运行失败', {
+                script: 'asr.py',
+                exitCode: run.code,
+                stdout: run.stdout.slice(-4000),
+                stderr: run.stderr.slice(-4000),
+              })
+            }
+            await ws.download('texts.json', result)
+          })
+          const all = JSON.parse(await readFile(result, 'utf8')) as Record<string, string>
+          const texts: Record<number, Record<string, string>> = {}
+          for (const item of batch.items) {
+            const found: Record<string, string> = {}
+            for (const name of await readdir(item.input)) {
+              if (name.startsWith('.')) continue
+              await link(join(item.input, name), join(item.output, name)).catch(() =>
+                copyFile(join(item.input, name), join(item.output, name)),
+              )
+              found[name] = all[`${item.materialId}/${name}`] ?? ''
+            }
+            texts[item.materialId] = found
+          }
+          return { texts }
+        } finally {
+          await rm(tmp, { recursive: true, force: true })
+        }
+      },
     })
   },
 }

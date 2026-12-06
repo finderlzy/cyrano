@@ -96,8 +96,8 @@ describe('某份素材在某一步出错', () => {
     const done = await h.waitTask(failed.id)
     expect(done.status).toBe('succeeded')
     const ran = clean(before)
-    // 去背景音两份都做完了，不再跑；去混响只补 b；切片和识别各素材一次。
-    expect(ran.map(([script]) => script)).toEqual(['dereverb.py', 'slice.py', 'slice.py', 'asr.py', 'asr.py'])
+    // 去背景音两份都做完了，不再跑；去混响只补 b；切片各素材一次，识别两份一次做完。
+    expect(ran.map(([script]) => script)).toEqual(['dereverb.py', 'slice.py', 'slice.py', 'asr.py'])
     expect(ran[0]![1]).toEqual([`${b.id}.wav`])
     expect(ran[1]![1]).toEqual([`${a.id}.wav`])
     expect(ran[2]![1]).toEqual([`${b.id}.wav`])
@@ -168,8 +168,8 @@ describe('跳过 POST /api/datasets/{id}/preprocess/skip', () => {
     const done = await h.waitTask(failed.id)
     expect(done.status).toBe('succeeded')
     expect(done.steps.map((step) => step.id)).toEqual(['separate', 'slice', 'asr'])
-    // 去混响不再跑，切片接的是去背景音的产出。
-    expect(calls(before).map((call) => call.script)).toEqual(['slice.py', 'slice.py', 'asr.py', 'asr.py'])
+    // 去混响不再跑，切片接的是去背景音的产出；识别两份一次做完。
+    expect(calls(before).map((call) => call.script)).toEqual(['slice.py', 'slice.py', 'asr.py'])
     expect(await h.dataset(dataset.characterId)).toMatchObject({ sliceCount: 5, pendingMaterialCount: 0 })
   })
 

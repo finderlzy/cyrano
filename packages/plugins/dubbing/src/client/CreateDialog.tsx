@@ -69,11 +69,9 @@ export function CreateDialog({
 
   useEffect(() => {
     let alive = true
-    Promise.all([apiGet<DubbingMaterialInfo[]>('/api/dubbings/materials'), apiGet<LineSourceInfo[]>('/api/dubbings/line-sources')])
-      .then(([list, sources]) => {
+    apiGet<LineSourceInfo[]>('/api/dubbings/line-sources')
+      .then((sources) => {
         if (!alive) return
-        setMaterials(list)
-        setMaterial((current) => current ?? list.find((item) => item.available)?.material ?? null)
         const exts = sources.filter((source) => source.input === 'file').flatMap((source) => source.extensions)
         if (exts.length) setExtensions(exts)
       })
@@ -82,6 +80,22 @@ export function CreateDialog({
       alive = false
     }
   }, [])
+
+  // 材料能不能用看这个角色有没有出声的东西：换角色时重读，现在选的那种用不了就换成第一种能用的。
+  useEffect(() => {
+    let alive = true
+    const query = characterId === null ? '' : `?characterId=${characterId}`
+    apiGet<DubbingMaterialInfo[]>(`/api/dubbings/materials${query}`)
+      .then((list) => {
+        if (!alive) return
+        setMaterials(list)
+        setMaterial((current) => (current && list.some((item) => item.material === current && item.available) ? current : (list.find((item) => item.available)?.material ?? null)))
+      })
+      .catch((reason) => alive && setError(messageOf(reason)))
+    return () => {
+      alive = false
+    }
+  }, [characterId])
 
   const character = characters.find((item) => item.id === characterId) ?? null
   const info = materials.find((item) => item.material === material)
@@ -104,11 +118,12 @@ export function CreateDialog({
       if (material === 'script') {
         if (text.trim()) form.append('text', text)
         else if (textFile) form.append('file', textFile)
-        if (language) form.append('language', language)
       } else {
         form.append('file', file!)
         if (material === 'video-subtitle') form.append('subtitle', subtitle!)
       }
+      // 台词语言对任何材料都适用：中文字幕配日语角色时要明确说按中文念。
+      if (language) form.append('language', language)
       const project = await apiRequest<DubbingDetail>('/api/dubbings', { method: 'POST', body: form })
       // 台词要靠识别得到的，建好就开始识别；识别发起不了不算建失败，工程里能看到原因和重试。
       let taskId: number | null = null
@@ -188,14 +203,6 @@ export function CreateDialog({
                 或者上传 .txt
                 <input className="input" type="file" accept=".txt,text/plain" data-testid="dubbing-new-textfile" onChange={(event) => setTextFile(event.target.files?.[0] ?? null)} />
               </label>
-              <label className="field">
-                文稿的语言
-                <select className="input select" value={language} data-testid="dubbing-new-language" onChange={(event) => setLanguage(event.target.value as Language | '')}>
-                  <option value="">跟角色的素材语言{character ? `（${character.language === 'zh' ? '中文' : '日语'}）` : ''}</option>
-                  <option value="zh">中文</option>
-                  <option value="ja">日语</option>
-                </select>
-              </label>
             </>
           ) : (
             <>
@@ -211,6 +218,15 @@ export function CreateDialog({
               ) : null}
             </>
           )}
+          <label className="field">
+            台词的语言
+            <select className="input select" value={language} data-testid="dubbing-new-language" onChange={(event) => setLanguage(event.target.value as Language | '')}>
+              <option value="">跟角色的素材语言{character ? `（${character.language === 'zh' ? '中文' : '日语'}）` : ''}</option>
+              <option value="zh">中文</option>
+              <option value="ja">日语</option>
+            </select>
+            <span className="muted small">识别台词和配音都按这个语言：中文字幕配日语角色时选中文。</span>
+          </label>
         </div>
         {character ? <CharacterVoices key={character.id} character={character} slots={slots} /> : <p className="muted small">还没有角色，先到“角色”页新建一个。</p>}
         {info ? (

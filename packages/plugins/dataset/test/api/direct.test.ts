@@ -78,24 +78,28 @@ describe('给 TTS 用（tts）', () => {
     expect(task.steps.map((step) => step.id)).toEqual(['asr'])
     expect(task.belongsTo).toEqual({ type: 'character', id: character.id })
     expect((await h.waitTask(task.id)).status).toBe('succeeded')
-    expect(readFakeCalls(h.root).slice(before).map((call) => call.script)).toEqual(['asr.py', 'asr.py'])
+    // 两份素材的识别一次做完：识别模型只加载一次。
+    expect(readFakeCalls(h.root).slice(before).map((call) => call.script)).toEqual(['asr.py'])
     expect(await h.dataset(character.id)).toMatchObject({ sliceCount: 2, unreviewedCount: 2, pendingMaterialCount: 0 })
     expect((await slicesOf(dataset.id)).every((slice) => slice.text !== '' && !slice.reviewed)).toBe(true)
   })
 
-  it('识别出错：错误写明文件；重试只做没做完的', async () => {
+  it('识别出错：整批一起重来；错误只说这一步出了什么，不把整批算到某一份素材头上', async () => {
     const { dataset } = await fresh()
     const good = await h.material(dataset.id, tone(3), '好.wav')
-    await h.material(dataset.id, tone(3), '坏.wav')
-    h.fake({ failFiles: { 'asr.py': [`${good.id + 1}.wav`] } })
+    const bad = await h.material(dataset.id, tone(3), '坏.wav')
+    h.fake({ failFiles: { 'asr.py': [`${bad.id}.wav`] } })
     const failed = await h.waitTask((await direct(dataset.id, { purpose: 'tts' })).body.taskId)
     expect(failed.status).toBe('failed')
-    expect(failed.error).toMatchObject({ code: 'preprocess_failed', details: { step: 'asr', file: '坏.wav' } })
+    expect(failed.error).toMatchObject({ code: 'preprocess_failed', details: { step: 'asr' } })
+    expect(failed.error!.message).toContain('语音识别出错')
     h.fake({ failFiles: {} })
     const before = readFakeCalls(h.root).length
     expect((await h.send('POST', `/api/tasks/${failed.id}/retry`)).status).toBe(202)
     expect((await h.waitTask(failed.id)).status).toBe('succeeded')
-    expect(readFakeCalls(h.root).slice(before).map((call) => call.inputs)).toEqual([[`${good.id + 1}.wav`]])
+    expect(readFakeCalls(h.root).slice(before).map((call) => call.inputs)).toEqual([
+      [`${good.id}/${good.id}.wav`, `${bad.id}/${bad.id}.wav`],
+    ])
   })
 
   it('409 preprocess_step_unavailable：识别的插件没开，什么都不改', async () => {

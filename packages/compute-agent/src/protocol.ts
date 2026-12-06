@@ -63,6 +63,8 @@ export interface ModelJobStatus {
   /** since 之后的日志行。 */
   lines: string[]
   next: number
+  /** 总进度，0 到 1：已下载的字节数占要下的字节数。 */
+  progress: number
   /** 失败原因，失败时才有。 */
   error?: string
 }

@@ -113,7 +113,7 @@ export const plugin = {
     })
 
     // 模型按需下载：这里列出各模型有没有下好，也能一次全下。下载在后台做，页面轮询进度。
-    let download: ModelDownloadState = { status: 'idle', lines: [], error: null }
+    let download: ModelDownloadState = { status: 'idle', progress: 0, lines: [], error: null }
     const overview = async (): Promise<ModelsOverview> => {
       const compute = ctx.get('compute')
       const models = compute ? await compute.models().catch(() => []) : []
@@ -127,11 +127,14 @@ export const plugin = {
       if (!compute) throw AppError.conflict('计算端插件没有开着', ErrorCodes.environmentNotReady)
       if (download.status !== 'running') {
         const refs = (await compute.models()).map((model) => model.ref)
-        download = { status: 'running', lines: [], error: null }
+        download = { status: 'running', progress: 0, lines: [], error: null }
         const state = download
         const keep = (line: string) => void (state.lines = [...state.lines, line].slice(-30))
-        void compute.ensureModels(refs, { onLine: keep }).then(
-          () => void (state.status = 'done'),
+        void compute.ensureModels(refs, { onLine: keep, onProgress: (fraction) => void (state.progress = fraction) }).then(
+          () => {
+            state.status = 'done'
+            state.progress = 1
+          },
           (error: unknown) => {
             state.status = 'failed'
             state.error = error instanceof Error ? error.message : String(error)

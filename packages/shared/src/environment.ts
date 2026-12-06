@@ -47,6 +47,8 @@ export interface EnvironmentStatus {
 /** 全部下载的进度：下载在后台做，页面轮询它。 */
 export interface ModelDownloadState {
   status: 'idle' | 'running' | 'done' | 'failed'
+  /** 总进度，0 到 1。 */
+  progress: number
   /** 最近的日志行。 */
   lines: string[]
   error: string | null

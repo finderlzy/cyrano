@@ -19,7 +19,7 @@
 //                                            按清单核对本机的模型文件，不生成任何东西
 //   pnpm compute:context [-- --models-from ... --rvc-models-from ... --python-from ... --out <目录> --micromamba <文件>]
 //                                            核对后生成构建上下文（Dockerfile、锁定文件、源码、模型的硬链接）
-//   pnpm compute:image [-- --models-from ... --rvc-models-from ... --python-from ... --wheels <轮子目录> --out <目录>]
+//   pnpm compute:image [-- --models-from ... --rvc-models-from ... --python-from ... --wheels <轮子目录> --out <目录> --conda-mirror <地址> --apt <地址>]
 //                                            生成构建上下文并构建镜像 cyrano-compute:latest（也打上编排文件里的名字）；构建期间起一个只读的轮子服务（--wheels-port，默认 3390）
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -70,6 +70,7 @@ const { positionals, values } = parseArgs({
     pypi: { type: 'string' },
     'torch-index': { type: 'string' },
     'conda-mirror': { type: 'string' },
+    apt: { type: 'string' },
     micromamba: { type: 'string' },
     'wheels-port': { type: 'string', default: '3390' },
     quick: { type: 'boolean', default: false },
@@ -306,6 +307,8 @@ async function image() {
   try {
     const args = ['build', '--add-host', 'host.docker.internal:host-gateway', '--build-arg', `WHEELS_URL=http://host.docker.internal:${server.port}`]
     if (values['conda-mirror']) args.push('--build-arg', `CONDA_MIRROR=${values['conda-mirror']}`)
+    // 装 curl 要用 apt 软件源；和服务器镜像一样，地址用 http，装包前镜像里还没有根证书。
+    if (values.apt) args.push('--build-arg', `APT_MIRROR=${values.apt}`)
     args.push('-t', 'cyrano-compute:latest', '-t', composeImage('compute'), out)
     // 轮子服务在本进程里，构建期间事件循环必须空着，不能用同步的 execFileSync。
     await new Promise<void>((resolve, reject) => {

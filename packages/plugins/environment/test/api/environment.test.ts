@@ -133,7 +133,7 @@ describe('模型', () => {
     await start()
     const reply = await call('GET', '/api/environment/models')
     expect(reply.status).toBe(200)
-    expect(reply.body.download).toEqual({ status: 'idle', lines: [], error: null })
+    expect(reply.body.download).toEqual({ status: 'idle', progress: 0, lines: [], error: null })
     const refs = reply.body.models.map((model: { ref: string }) => model.ref).sort()
     expect(refs).toEqual(['clean/asr', 'clean/uvr5', 'gsv/g2pw', 'gsv/pretrained', 'rvc/hubert', 'rvc/pretrained_v2', 'rvc/rmvpe'])
     const pretrained = reply.body.models.find((model: { ref: string }) => model.ref === 'gsv/pretrained')
@@ -149,7 +149,11 @@ describe('模型', () => {
     const deadline = Date.now() + 5000
     for (;;) {
       const state = (await call('GET', '/api/environment/models')).body.download
-      if (state.status === 'done') break
+      if (state.status === 'done') {
+        // 已经都在时立刻完成，进度也该是满的。
+        expect(state.progress).toBe(1)
+        break
+      }
       if (state.status === 'failed' || Date.now() > deadline) throw new Error(`下载没完成：${JSON.stringify(state)}`)
       await new Promise((resolve) => setTimeout(resolve, 50))
     }

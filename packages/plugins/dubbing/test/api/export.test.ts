@@ -116,10 +116,12 @@ describe('导出', () => {
     expect(Number(audioStream.channels)).toBe(2)
     expect(Number(audioInfo.format.duration)).toBeCloseTo(project.duration, 0)
 
+    // 字幕跟着配音的时长走：合成出的声音比原字幕长，字幕就延到声音结束。
     const subtitle = (subtitleReply.body as Buffer).toString('utf8')
-    expect(subtitle).toContain('00:00:00,000 --> 00:00:01,000')
+    expect(subtitle).toContain('00:00:00,000 --> 00:00:02,000')
     expect(subtitle).toContain('第一句')
-    expect(subtitle).toContain('00:00:03,000 --> 00:00:04,000')
+    expect(subtitle).toContain('00:00:01,500 --> 00:00:03,500')
+    expect(subtitle).toContain('00:00:03,000 --> 00:00:05,000')
   })
 
   it('预听：从某个时间点混一小段原音轨和配音', async () => {

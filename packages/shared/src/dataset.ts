@@ -104,6 +104,33 @@ export interface PreprocessStepResult {
   texts?: Record<string, string>
 }
 
+/** 一次处理多份素材时交给插件的一项。 */
+export interface PreprocessStepItem {
+  /** 素材编号，结果的文本按它认领。 */
+  materialId: number
+  /** 这份素材上一步产出的音频所在的目录。 */
+  input: string
+  /** 这份素材这一步的产出目录，已经建好并且是空的。 */
+  output: string
+  /** 上一步给出的文本，键是 input 里的文件名。 */
+  texts: Record<string, string>
+}
+
+/** 一次处理多份素材时拿到的东西：适合把模型只加载一次的步骤（例如语音识别）。 */
+export interface PreprocessStepBatchContext {
+  dataset: { id: number; characterId: number; language: Language }
+  items: PreprocessStepItem[]
+  signal: AbortSignal
+  /** 这一批的总进度，0 到 1。 */
+  progress(fraction: number): void
+  log(line: string): void
+}
+
+export interface PreprocessStepBatchResult {
+  /** 各份素材认出的文本：外层键是素材编号，内层键是 output 里的文件名。不给就按文件名沿用上一步的。 */
+  texts?: Record<number, Record<string, string>>
+}
+
 /** 清洗步骤插件登记的一个步骤。 */
 export interface PreprocessStepProvider {
   id: string
@@ -112,6 +139,11 @@ export interface PreprocessStepProvider {
   order: number
   skippable: boolean
   run(context: PreprocessStepContext): Promise<PreprocessStepResult | void>
+  /**
+   * 一次处理多份素材。实现了它，流水线把这一步所有没做完的素材一起交来，
+   * 适合要把模型只加载一次的步骤；不实现时逐份调用 run。
+   */
+  runMany?(context: PreprocessStepBatchContext): Promise<PreprocessStepBatchResult | void>
 }
 
 /** 发起训练时从数据集拿到的快照：版本号和用哪些切片，之后数据集怎么改都不影响它。 */

@@ -206,6 +206,8 @@ export interface DubbingLine {
   overlap: boolean
   /** 不能合成时的原因，给人看。 */
   unavailableReason: string | null
+  /** 生成出来但看着不对时的提示，例如“可能没念完”；没有问题为 null。 */
+  warning: string | null
   /** 最近一次合成它的任务。 */
   taskId: number | null
   /** 这一句合成失败的原因。 */
@@ -418,6 +420,8 @@ export interface VoiceSourceProvider {
   scope?: VoiceSourceScope
   /** 这句现在能不能合成。返回不能的原因；能合成返回 null。 */
   check(line: VoiceCheckLine): string | null
+  /** 这个角色有没有能用的东西（模型、参考音频）；新建配音据此判断哪些材料现在能用。 */
+  ready?(characterId: number): boolean
   /**
    * 角色的默认选择，新建配音和换角色时用：模型用角色的默认模型，没有默认就用最新的；没有模型时为 null。
    * 逐句合成的来源还给参考音频；整条音轨变声的来源只用 modelId（作为变声模型）。

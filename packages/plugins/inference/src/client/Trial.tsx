@@ -2,7 +2,7 @@
 // 点了模型表某一行的“试听”，就用那个模型把当前这句话（没写就用例句）合成一遍。
 // 参数面板按后端列出的参数画，调参插件放了控件就用它的，没放就用通用的滑块。
 import { useEffect, useRef, useState } from 'react'
-import { type Inference, type InferenceParam, type Reference, type VoiceModel } from '@cyrano/shared'
+import { inferenceLanguages, type Inference, type InferenceLanguage, type InferenceParam, type Reference, type VoiceModel } from '@cyrano/shared'
 import {
   TaskProgress,
   apiGet,
@@ -12,7 +12,7 @@ import {
   type InferenceParamControlProps,
   type InferenceParamControls,
 } from '@cyrano/client-util'
-import { formatParamValue, messageOf, requestParams, trialModelChoice, trialSentence } from './view'
+import { formatParamValue, inferenceLanguageLabel, messageOf, requestParams, trialModelChoice, trialSentence } from './view'
 
 export function Trial({ controls, character, revision, listen }: EngineAreaProps & { controls: InferenceParamControls }) {
   const [models, setModels] = useState<VoiceModel[]>([])
@@ -22,6 +22,8 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
   const [modelId, setModelId] = useState<number | null>(null)
   const [referenceId, setReferenceId] = useState<number | null>(null)
   const [text, setText] = useState('')
+  // 例句和发音语言默认跟角色的素材语言走；配别的语言的台词时可以改。
+  const [language, setLanguage] = useState<InferenceLanguage>(character.language)
   const [values, setValues] = useState<Record<string, number>>({})
   const [current, setCurrent] = useState<Inference | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -53,6 +55,11 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
       .catch((reason) => alive.current && setError(messageOf(reason)))
   }, [character.id, revision])
 
+  // 换角色时发音语言回到这个角色的素材语言。
+  useEffect(() => {
+    setLanguage(character.language)
+  }, [character.id])
+
   // 模型和参考音频的选择：已选的还在就不动，不在了就重新选。
   useEffect(() => {
     setModelId((old) => (old !== null && models.some((item) => item.id === old) ? old : trialModelChoice(models, null, last.modelId)))
@@ -76,7 +83,8 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
           characterId: character.id,
           modelId: useModel,
           referenceId,
-          text: text.trim() || trialSentence(character.language),
+          text: text.trim() || trialSentence(language),
+          language,
           params: requestParams(values, params),
         }),
       })
@@ -122,10 +130,22 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
             <input
               className="input trial-text"
               data-testid="trial-text"
-              placeholder={`要合成的话，不写就用例句：${trialSentence(character.language)}`}
+              placeholder={`要合成的话，不写就用例句：${trialSentence(language)}`}
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
+            <select
+              className="input select"
+              data-testid="trial-language"
+              value={language}
+              onChange={(event) => setLanguage(event.target.value as InferenceLanguage)}
+            >
+              {inferenceLanguages.map((item) => (
+                <option key={item} value={item}>
+                  {inferenceLanguageLabel(item)}
+                </option>
+              ))}
+            </select>
             <select
               className="input select"
               data-testid="trial-model"

@@ -552,3 +552,15 @@ describe('生成历史', () => {
     expect(gone.status).toBe(404)
   })
 })
+
+describe('生成出来明显偏短', () => {
+  it('比按字数估的短很多时给出提示，正常的短句不提示', async () => {
+    const project = await subtitleProject(2, (index) =>
+      index === 0 ? '这是一句很长很长的台词，念起来要好几秒钟才念得完。' : '好。',
+    )
+    await regenerate(project.id)
+    const [long, short] = (await h.lines(project.id)).items
+    expect(long!.warning).toContain('可能没念完')
+    expect(short!.warning).toBeNull()
+  })
+})

@@ -23,6 +23,7 @@ const line = (patch: Partial<DubbingLine>): DubbingLine =>
     state: 'pending',
     staleLabel: null,
     unavailableReason: null,
+    warning: null,
     error: null,
     audioDuration: null,
     needsRegenerate: false,
@@ -50,6 +51,13 @@ describe('状态标记', () => {
   })
   it('上次合成出错的句子显示“出错”和原因，压过别的状态', () => {
     expect(lineStatus(line({ state: 'pending', error: '合成超时' }))).toEqual({ label: '出错', tone: 'danger', reason: '合成超时' })
+  })
+  it('生成好了但看着不对：还是“已生成”，颜色变成提醒，原因写在旁边', () => {
+    expect(lineStatus(line({ state: 'ready', warning: '生成的音频偏短，可能没念完' }))).toEqual({
+      label: '已生成',
+      tone: 'warn',
+      reason: '生成的音频偏短，可能没念完',
+    })
   })
 })
 

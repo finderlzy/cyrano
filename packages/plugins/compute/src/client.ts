@@ -30,6 +30,9 @@ import {
 import { AppError, forwardScriptLine } from '@cyrano/server-util'
 import { ProcessError } from '@cyrano/server-util/process'
 
+/** 一次脚本运行里，模型下载最多占整步进度的多少；剩下的留给脚本自己报。 */
+const MODEL_DOWNLOAD_SHARE = 0.25
+
 export interface ComputeClientOptions {
   /** 计算容器的地址，例如 http://127.0.0.1:3300。 */
   url: string
@@ -144,7 +147,10 @@ export class ComputeClient {
     return this.expect(await this.call('GET', '/models'), 200).models as ComputeModelStatus[]
   }
 
-  async ensureModels(refs: string[], options: { onLine?: (line: string) => void; signal?: AbortSignal; workspace?: string } = {}): Promise<void> {
+  async ensureModels(
+    refs: string[],
+    options: { onLine?: (line: string) => void; onProgress?: (fraction: number) => void; signal?: AbortSignal; workspace?: string } = {},
+  ): Promise<void> {
     if (!refs.length) return
     if (options.signal?.aborted) throw new ProcessError('cancelled', '已中止')
     const started = this.expect(await this.call('POST', '/models/ensure', options.workspace ? { refs, workspace: options.workspace } : { refs }), 201)
@@ -154,6 +160,7 @@ export class ComputeClient {
       if (options.signal?.aborted) throw new ProcessError('cancelled', '已中止')
       const status = this.expect(await this.call('GET', `${path}?since=${since}&wait=1000`, undefined, 60_000), 200) as ModelJobStatus
       for (const line of status.lines) options.onLine?.(line)
+      options.onProgress?.(status.progress)
       since = status.next
       if (status.status === 'done') return
       if (status.status === 'failed') {
@@ -255,7 +262,13 @@ export class ComputeClient {
       // 在工作目录里跑时，把工作目录 id 带给计算端。
       // 下载可能比工作目录的存活时间还久，不带的话下载期间工作目录会被当成没人要而清掉。
       const workspace = /^\/workspaces\/([^/]+)$/.exec(base)?.[1]
-      await this.ensureModels(options.models, { onLine: options.onLine, signal: options.signal, workspace })
+      // 模型下载占这一步的前四分之一，脚本占剩下的：下载和脚本各有各的百分比，进度条只按整步走。
+      await this.ensureModels(options.models, {
+        onLine: options.onLine,
+        onProgress: (fraction) => options.onProgress?.(fraction * MODEL_DOWNLOAD_SHARE),
+        signal: options.signal,
+        workspace,
+      })
     }
     const body: RunRequest = {
       environment: options.environment,
@@ -272,6 +285,10 @@ export class ComputeClient {
       void this.call('POST', `${runPath}/cancel`).catch(() => undefined)
     }
     options.signal?.addEventListener('abort', cancel, { once: true })
+    // 有模型下载时才把脚本的进度缩到后一段；没有模型就原样报。
+    const scriptProgress = options.models?.length
+      ? (fraction: number) => MODEL_DOWNLOAD_SHARE + fraction * (1 - MODEL_DOWNLOAD_SHARE)
+      : (fraction: number) => fraction
     try {
       let since = 0
       for (;;) {
@@ -279,7 +296,10 @@ export class ComputeClient {
         for (const line of status.lines) {
           if (!line.trim()) continue
           options.onLine && !/^progress [\d.]+$/.test(line.trim()) && options.onLine(line)
-          forwardScriptLine(line, { progress: (fraction) => options.onProgress?.(fraction), log: () => undefined })
+          forwardScriptLine(line, {
+            progress: (fraction) => options.onProgress?.(scriptProgress(fraction)),
+            log: () => undefined,
+          })
         }
         since = status.next
         if (status.status === 'exited') {

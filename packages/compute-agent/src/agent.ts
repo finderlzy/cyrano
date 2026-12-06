@@ -243,6 +243,7 @@ class ModelJob {
   readonly lines: string[] = []
   status: ModelJobStatus['status'] = 'running'
   error?: string
+  progress = 0
   touched = Date.now()
   private readonly waiters = new Set<() => void>()
 
@@ -254,8 +255,14 @@ class ModelJob {
     this.wake()
   }
 
+  setProgress(fraction: number): void {
+    this.progress = Math.min(1, Math.max(0, fraction))
+    this.wake()
+  }
+
   finish(error?: string): void {
     this.status = error ? 'failed' : 'done'
+    if (!error) this.progress = 1
     if (error) this.error = error
     this.wake()
   }
@@ -278,7 +285,14 @@ class ModelJob {
   }
 
   snapshot(since: number): ModelJobStatus {
-    return { id: this.id, status: this.status, lines: this.lines.slice(since), next: this.lines.length, ...(this.error ? { error: this.error } : {}) }
+    return {
+      id: this.id,
+      status: this.status,
+      lines: this.lines.slice(since),
+      next: this.lines.length,
+      progress: this.progress,
+      ...(this.error ? { error: this.error } : {}),
+    }
   }
 }
 
@@ -553,7 +567,7 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
         }
         const job = new ModelJob(newId())
         modelJobs.set(job.id, job)
-        void models.ensure(refs, { onLine: (line) => job.push(line) }).then(
+        void models.ensure(refs, { onLine: (line) => job.push(line), onProgress: (fraction) => job.setProgress(fraction) }).then(
           () => {
             release()
             job.finish()

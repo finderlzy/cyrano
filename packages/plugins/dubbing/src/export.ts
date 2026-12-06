@@ -60,7 +60,11 @@ export function exportTask(store: DubbingStore, media: MediaTools): TaskTypeDefi
       }
 
       if (step === 'subtitle') {
-        const lines = store.allLines(project)
+        // 字幕跟着配音的时长走：合成出的声音比原来的字幕长，字幕就延到声音结束；没有配音的句子按原时间。
+        const lines = store.allLines(project).map((line) => ({
+          ...line,
+          end: line.audioDuration !== null ? line.start + line.audioDuration : line.end,
+        }))
         await writeFile(join(work, 'subtitle.srt'), toSrt(lines))
         await store.finishExport(row.id)
         progress(1)

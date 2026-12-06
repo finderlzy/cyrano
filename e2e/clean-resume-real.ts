@@ -217,7 +217,7 @@ try {
   console.log(`    继续之后起的清洗进程：${afterOne.join(' ')}`)
   check(!afterOne.includes('separate.py'), '去背景音没有重跑')
   check(afterOne.filter((name) => name === 'dereverb.py').length === 1, '去混响只补了还没做的第二集，第一集不重做')
-  check(afterOne.filter((name) => name === 'slice.py').length === 2 && afterOne.filter((name) => name === 'asr.py').length === 2, '切片和识别对两份素材各做一次')
+  check(afterOne.filter((name) => name === 'slice.py').length === 2 && afterOne.filter((name) => name === 'asr.py').length === 1, '切片对两份素材各做一次，识别两份一次做完')
   const logOne = (await call('GET', `/api/tasks/${one.taskId}/log`)).body.lines.join('\n') as string
   check(logOne.includes('第一集.wav 已经做完，跳过'), '日志里写着第一集在去混响这一步已经做完、跳过')
   const sliceList = (await call('GET', `/api/datasets/${one.dataset.id}/slices?size=100`)).body.items as Array<{ materialId: number; text: string }>
@@ -255,8 +255,8 @@ try {
   check(dereverbBeforeSkip === 2 && ranTwo.filter((name) => name === 'dereverb.py').length === 2, '去混响只在跳过之前跑过两次（第一集做完、静音出错），跳过之后再没跑')
   check(ranTwo.filter((name) => name === 'separate.py').length === 3, '去背景音始终只跑了三次，继续时没有重跑')
   check(
-    ranTwo.filter((name) => name === 'slice.py').length === 3 && ranTwo.filter((name) => name === 'asr.py').length === 2,
-    '切片：第一集做完、静音出错、删掉后只补第二集，共三次；识别两份各一次',
+    ranTwo.filter((name) => name === 'slice.py').length === 3 && ranTwo.filter((name) => name === 'asr.py').length === 1,
+    '切片：第一集做完、静音出错、删掉后只补第二集，共三次；识别两份一次做完',
   )
   const datasetTwo = (await call('GET', `/api/datasets/${two.dataset.id}`)).body
   check(datasetTwo.sliceCount >= 2 && datasetTwo.pendingMaterialCount === 0, '跳过去混响、删掉坏文件之后清洗完成，得到切片')

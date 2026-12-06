@@ -357,7 +357,11 @@ export function registerRoutes(ctx: Context, { store, lineSources, voiceSources,
     json(res, 200, store.listProjects())
   })
 
-  server.get('/api/dubbings/materials', async (_req, res) => {
+  // 带 characterId 时按这个角色能不能出声来算：没有变声模型，变声的材料就用不了；没有 TTS 模型和参考音频，TTS 的材料就用不了。
+  server.get('/api/dubbings/materials', async (req, res) => {
+    const rawCharacter = req.query.get('characterId')
+    const characterId = rawCharacter && /^\d+$/.test(rawCharacter) && Number(rawCharacter) > 0 ? Number(rawCharacter) : null
+    if (rawCharacter && characterId === null) throw AppError.badRequest('characterId 必须是正整数')
     const items: DubbingMaterialInfo[] = dubbingMaterials.map((material) => {
       const facts = dubbingMaterialFacts[material]
       const lineSource = facts.lineSourceInput === 'audio' ? lineSources.firstAudio() : facts.lineSourceInput === 'text' ? lineSources.firstText() : lineSources.first()
@@ -365,6 +369,11 @@ export function registerRoutes(ctx: Context, { store, lineSources, voiceSources,
       const missing = [
         lineSource ? null : facts.lineSourceInput === 'audio' ? '没有识别台词的插件' : facts.lineSourceInput === 'text' ? '没有拆文稿的插件' : '没有导入字幕的插件',
         voiceSource ? null : facts.defaultVoice === 'convert' ? '没有变声的插件' : '没有 TTS 的插件',
+        voiceSource && characterId !== null && voiceSource.ready && !voiceSource.ready(characterId)
+          ? facts.defaultVoice === 'convert'
+            ? '这个角色还没有变声模型'
+            : '这个角色还没有 TTS 模型或参考音频'
+          : null,
       ].filter((reason): reason is string => reason !== null)
       return {
         material,

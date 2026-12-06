@@ -83,6 +83,40 @@ describe('材料清单', () => {
     ).toMatchObject({ available: false })
     expect((await h.setPlugin('subtitle-srt', true)).status).toBe(200)
   })
+
+  it('带 characterId 时按这个角色算：没有变声模型，变声的两种材料用不了；没有 TTS 模型和参考音频，TTS 的两种也用不了', async () => {
+    const person = await h.send('POST', '/api/characters', { name: '新角色', language: 'zh' })
+    expect(person.status).toBe(201)
+    const id = person.body.id as number
+    const list = async () => (await h.request(`/api/dubbings/materials?characterId=${id}`)).body as Array<Record<string, any>>
+    let items = await list()
+    expect(items.every((item) => !item.available)).toBe(true)
+    expect(items.find((item) => item.material === 'video-voice')!.unavailableReason).toContain('变声模型')
+    expect(items.find((item) => item.material === 'video-subtitle')!.unavailableReason).toContain('TTS 模型')
+
+    await importRvcModel(id, '变声模型')
+    items = await list()
+    expect(items.map((item) => [item.material, item.available])).toEqual([
+      ['video-voice', true],
+      ['video-subtitle', false],
+      ['audio', true],
+      ['script', false],
+    ])
+
+    await h.model(id, 'TTS 模型')
+    await h.reference(id)
+    items = await list()
+    expect(items.every((item) => item.available)).toBe(true)
+
+    // 不带角色时和以前一样：只看插件在不在。
+    expect(((await h.request('/api/dubbings/materials')).body as Array<Record<string, any>>).every((item) => item.available)).toBe(true)
+  })
+
+  it('characterId 不是正整数返回 400', async () => {
+    const reply = await h.request('/api/dubbings/materials?characterId=0')
+    expect(reply.status).toBe(400)
+    expect(reply.body.code).toBe('invalid_request')
+  })
 })
 
 describe('视频加字幕', () => {
@@ -110,6 +144,20 @@ describe('视频加字幕', () => {
     ])
     const lines = (await h.lines(project.id)).items
     expect(lines.map((line) => line.text)).toEqual(['第一句', '第二句', '第三句'])
+  })
+
+  it('台词语言可以改：中文字幕配日语角色时选中文，工程就按中文念', async () => {
+    const person = await h.send('POST', '/api/characters', { name: '日语角色', language: 'ja' })
+    expect(person.status).toBe(201)
+    const project = created(
+      await h.createMaterial({
+        material: 'video-subtitle',
+        characterId: person.body.id,
+        language: 'zh',
+        files: { file: h.video, subtitle: h.srtFile(sampleSrt) },
+      }),
+    )
+    expect(project.language).toBe('zh')
   })
 
   it('字幕解析失败：整个新建作废，什么都不留', async () => {

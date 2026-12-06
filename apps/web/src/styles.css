@@ -143,6 +143,20 @@ p {
   font-size: 14px;
 }
 
+/* 列多的表在框内横向滚动，不把整页撑出横向滚动条。 */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table-scroll .table {
+  min-width: 720px;
+}
+
+.slice-audio {
+  width: 200px;
+  height: 34px;
+}
+
 .table th {
   text-align: left;
   color: var(--muted);
@@ -214,6 +228,8 @@ p {
   background: var(--bg);
   color: var(--muted);
   font-size: 12px;
+  /* 窄栏里也别把“没校对”这样的标签挤成竖排。 */
+  white-space: nowrap;
 }
 
 .status-ok {
@@ -469,8 +485,14 @@ p {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   font-size: 13px;
   color: var(--muted);
+}
+
+.field > .input,
+.field > .select {
+  min-width: 0;
 }
 
 .list-block {
@@ -577,8 +599,9 @@ textarea.input {
 
 .dub-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 20px;
+  gap: 10px 20px;
   padding: 14px 20px;
   border-bottom: 1px solid var(--line);
 }
@@ -685,6 +708,52 @@ textarea.input {
   padding: 16px;
   height: clamp(520px, calc(100vh - 360px), 760px);
   align-items: stretch;
+}
+
+/* 屏幕窄时三栏放不下：材料栏挪到上面横排，台词表和逐句面板留在下面，免得台词表被挤得撑出整页横向滚动。 */
+@media (max-width: 1360px) {
+  .dub-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+    height: auto;
+  }
+
+  .dub-grid > .dub-left {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  .dub-left .dub-stats {
+    margin-top: 0;
+  }
+
+  .dub-center,
+  .dub-panel {
+    max-height: 70vh;
+  }
+
+  .dub-tbl {
+    min-height: 280px;
+  }
+}
+
+/* 再窄就一栏：台词表占满宽度，逐句面板在下，文字一列不至于只剩几十像素。 */
+@media (max-width: 1100px) {
+  .dub-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dub-grid > .dub-left,
+  .dub-grid > .dub-center,
+  .dub-grid > .dub-panel {
+    grid-column: auto;
+  }
+
+  .dub-grid > .dub-left {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .dub-left,
@@ -846,7 +915,7 @@ textarea.input {
 
 .dub-tr {
   display: grid;
-  grid-template-columns: 26px 58px minmax(0, 1fr) 84px 104px;
+  grid-template-columns: 26px 58px minmax(0, 1fr) 76px 92px;
   gap: 6px;
   padding: 8px 12px;
   border-bottom: 1px solid #eef0f3;
@@ -1034,7 +1103,7 @@ textarea.input {
 
 .dub-two {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -1722,12 +1791,19 @@ textarea.input {
 
 .model-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 150px) 44px 52px 32px;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 44px 52px 32px;
+  gap: 8px;
   align-items: center;
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
+}
+
+/* 名字一行放得下，太长就省略；窄栏里不再折成好几行。 */
+.model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-row:last-child {
@@ -1751,6 +1827,11 @@ textarea.input {
 
 .model-row-empty {
   display: block;
+}
+
+/* 表里有正在训练的行时不算空表，不再显示“还没有模型”。 */
+.model-table:has(.model-row-training) .model-row-empty {
+  display: none;
 }
 
 .model-row-training {
