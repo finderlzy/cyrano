@@ -1,47 +1,52 @@
 # Cyrano
 
-这是一个基于语音合成和变声技术的视频配音工具，想让大家喜欢的动画角色为自己的视频配音。
+English | [简体中文](README.zh-CN.md)
+
+A video dubbing tool built on speech synthesis and voice conversion, so your favorite anime characters can voice your videos.
 
 > [!WARNING]
-> 项目还在开发中，功能和用法可能还会变。
+> This project is still in development. Features and usage may change.
 
-## 能做什么
+## What it does
 
-- **字幕配音**：视频没录声音，导入字幕，用角色的声音逐句合成
-- **变声配音**：视频里录了自己的声音，把它变成角色的声音，字幕自动识别出来
-- **训练角色的声音**：上传角色的素材，清洗、校对后训练出模型；也可以导入现成的模型
-- **导出**：成片、配音音轨和字幕文件
+- **Subtitle dubbing**: your video has no voice track. Import subtitles and synthesize each line in the character's voice
+- **Voice dubbing**: your video has your own voice. Convert it into the character's voice; subtitles are recognized automatically
+- **Train a character's voice**: upload the character's audio, clean and proofread it, then train a model; or import an existing model
+- **Export**: the finished video, the dubbed audio track and the subtitle file
 
-除了视频，也可以只给一段自己念的音频（按变声配音做），或一篇文稿（按字幕配音做）。这两种没有画面，只导出配音音轨和字幕。
+Besides videos, you can also give it just an audio clip of yourself reading (handled as voice dubbing), or a script (handled as subtitle dubbing). These have no picture, so only the dubbed audio track and subtitles are exported.
 
-## 部署
+> [!CAUTION]
+> You are responsible for obtaining the rights to your datasets. Do not train on unauthorized datasets! You bear full responsibility and all consequences for any problems caused by training on unauthorized datasets. The repository and its maintainers are not responsible.
 
-整个服务跑在两个 Docker 容器里：服务器容器放页面和你的数据，计算容器用显卡做训练和推理。两个镜像发在 Docker Hub（`finderlzy/cyrano-server`、`finderlzy/cyrano-compute`），准备好机器后拉取就能启动，不用下载代码。
+## Deployment
+
+The whole service runs in two Docker containers: the server container holds the web pages and your data, and the compute container uses the GPU for training and inference. Both images are published on Docker Hub (`finderlzy/cyrano-server`, `finderlzy/cyrano-compute`). Once your machine is ready, pull them and start; no need to download the code.
 
 > [!NOTE]
-> 本文所有命令的核对日期是 2026 年 12 月 6 日，装工具的命令取自各工具的官方文档。工具更新后命令可能变化；照着跑不通时，以第 1 步末尾列出的官方文档为准。
+> All commands in this document were checked on December 6, 2026. Installation commands come from each tool's official documentation. Commands may change as tools are updated; if something fails, follow the official documentation listed at the end of step 1.
 
-### 第 1 步：准备机器
+### Step 1: Prepare the machine
 
-**要求**
+**Requirements**
 
-| 项目 | 要求 |
+| Item | Requirement |
 |---|---|
-| 系统 | Ubuntu 22.04、24.04（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
-| 显卡 | NVIDIA 显卡，驱动 570 以上 |
-| 磁盘 | 至少留出 30 GB：计算容器的镜像下载约 5.7 GB、解开后约 18 GB，服务器容器的镜像约 1 GB，模型全部下完约 8 GB |
+| OS | Ubuntu 22.04 or 24.04 (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
+| GPU | NVIDIA GPU, driver 570 or later |
+| Disk | At least 30 GB free: the compute image is about 5.7 GB to download and about 18 GB unpacked, the server image is about 1 GB, and all models together are about 8 GB |
 
-用 Ubuntu 的看 1.1，用 Windows 的看 1.2。
+Ubuntu users see 1.1; Windows users see 1.2.
 
 #### 1.1 Ubuntu
 
-**显卡驱动**。先看有没有装、版本多少：
+**GPU driver**. First check whether it is installed and which version:
 
 ```bash
 nvidia-smi
 ```
 
-右上角的 Driver Version 是 570 以上就跳过。没装或版本低，先更新系统并重启：
+If the Driver Version in the top right is 570 or later, skip this. If it is missing or too old, update the system and reboot first:
 
 ```bash
 sudo apt update && sudo apt upgrade
@@ -51,7 +56,7 @@ sudo apt update && sudo apt upgrade
 sudo reboot
 ```
 
-再自动装合适的驱动，装完重启：
+Then install the recommended driver automatically and reboot again:
 
 ```bash
 sudo ubuntu-drivers install
@@ -61,7 +66,7 @@ sudo ubuntu-drivers install
 sudo reboot
 ```
 
-**Docker**。用官方的安装脚本：
+**Docker**. Use the official install script:
 
 ```bash
 curl -fsSL https://get.docker.com -o get-docker.sh
@@ -71,25 +76,25 @@ curl -fsSL https://get.docker.com -o get-docker.sh
 sudo sh get-docker.sh
 ```
 
-让当前用户不加 `sudo` 也能用 Docker（`docker` 组等同于管理员权限）：
+Let the current user run Docker without `sudo` (the `docker` group is equivalent to root access):
 
 ```bash
 sudo usermod -aG docker $USER
 ```
 
-退出登录再登录一次，然后检查，能看到 Hello from Docker 就装好了：
+Log out and back in, then check. If you see Hello from Docker, it is installed:
 
 ```bash
 docker run hello-world
 ```
 
-**NVIDIA 容器工具包**，让容器用上显卡。先装依赖：
+**NVIDIA Container Toolkit**, which lets containers use the GPU. Install the prerequisites first:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg2
 ```
 
-加 NVIDIA 的软件源：
+Add NVIDIA's package repository:
 
 ```bash
 curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg \
@@ -98,7 +103,7 @@ curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dear
     sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
 ```
 
-安装（1.20.2-1 是核对当天的最新版）：
+Install it (1.20.2-1 was the latest version on the day of checking):
 
 ```bash
 sudo apt-get update
@@ -112,7 +117,7 @@ export NVIDIA_CONTAINER_TOOLKIT_VERSION=1.20.2-1
 sudo apt-get install -y nvidia-container-toolkit=${NVIDIA_CONTAINER_TOOLKIT_VERSION} nvidia-container-toolkit-base=${NVIDIA_CONTAINER_TOOLKIT_VERSION} libnvidia-container-tools=${NVIDIA_CONTAINER_TOOLKIT_VERSION} libnvidia-container1=${NVIDIA_CONTAINER_TOOLKIT_VERSION}
 ```
 
-让 Docker 用上它，再重启 Docker：
+Configure Docker to use it, then restart Docker:
 
 ```bash
 sudo nvidia-ctk runtime configure --runtime=docker
@@ -122,39 +127,39 @@ sudo nvidia-ctk runtime configure --runtime=docker
 sudo systemctl restart docker
 ```
 
-检查，能看到和本机 `nvidia-smi` 一样的显卡表格就装好了：
+Check. If you see the same GPU table as running `nvidia-smi` on the host, it is installed:
 
 ```bash
 docker run --rm --runtime=nvidia --gpus all ubuntu nvidia-smi
 ```
 
-建议一定装上。实在装不上的也能用，但要另外取得代码、装 Node 和 pnpm，见第 4 步的“没装容器工具包时”。
+Installing it is strongly recommended. If you really cannot, Cyrano still works, but you need to get the code and install Node and pnpm; see "Without the Container Toolkit" in step 4.
 
 #### 1.2 Windows
 
-**显卡驱动**装在 Windows 里，WSL2 里不用另装。在 PowerShell 里运行 `nvidia-smi`，右上角的 Driver Version 要 570 以上；不够就从 NVIDIA 官网下载最新驱动安装。
+**The GPU driver** is installed in Windows; nothing extra is needed inside WSL2. Run `nvidia-smi` in PowerShell: the Driver Version in the top right must be 570 or later. If not, download and install the latest driver from NVIDIA's website.
 
-**WSL2**。用管理员身份打开 PowerShell（开始菜单里右键 PowerShell，选“以管理员身份运行”），先看装没装过：
+**WSL2**. Open PowerShell as administrator (right-click PowerShell in the Start menu and choose "Run as administrator"), and check whether it is already installed:
 
 ```powershell
 wsl -l -v
 ```
 
-列出了 Ubuntu、VERSION 是 2，就跳过安装，只更新一下：
+If Ubuntu is listed with VERSION 2, skip the installation and just update:
 
 ```powershell
 wsl --update
 ```
 
-没装过的，安装后重启电脑：
+If it is not installed, install it and restart the computer:
 
 ```powershell
 wsl --install
 ```
 
-`wsl --install` 默认装的就是 Ubuntu。重启后 Ubuntu 会自动打开，按提示设好用户名和密码。
+`wsl --install` installs Ubuntu by default. After the restart, Ubuntu opens automatically; follow the prompts to set a username and password.
 
-**Docker Desktop**。在同一个管理员 PowerShell 里下载安装程序并安装：
+**Docker Desktop**. In the same administrator PowerShell, download the installer and install:
 
 ```powershell
 Invoke-WebRequest "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe" -OutFile "$env:TEMP\DockerDesktopInstaller.exe"
@@ -164,24 +169,24 @@ Invoke-WebRequest "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20
 Start-Process "$env:TEMP\DockerDesktopInstaller.exe" -Wait -ArgumentList 'install', '--accept-license'
 ```
 
-装完不会自动启动，从开始菜单打开 Docker Desktop。打开设置确认两处：
+It does not start automatically after installing; open Docker Desktop from the Start menu. Open Settings and confirm two things:
 
-- General 里勾选了 Use the WSL 2 based engine
-- Resources → WSL integration 里打开了 Ubuntu
+- General: Use the WSL 2 based engine is checked
+- Resources → WSL integration: Ubuntu is turned on
 
-**从这里开始，所有命令都在 Ubuntu 的终端里运行**（开始菜单里打开 Ubuntu）。文件放在 Ubuntu 自己的目录里（如 `~/cyrano`），不要放在 `/mnt/c` 下。
+**From here on, run every command in the Ubuntu terminal** (open Ubuntu from the Start menu). Keep files in Ubuntu's own directories (such as `~/cyrano`), not under `/mnt/c`.
 
-检查容器能不能用显卡，能看到显卡信息和测速结果就行：
+Check that containers can use the GPU. If you see GPU information and benchmark results, you are done:
 
 ```bash
 docker run --rm -it --gpus=all nvcr.io/nvidia/k8s/cuda-sample:nbody nbody -gpu -benchmark
 ```
 
-**命令跑不通时看这些官方文档**：[NVIDIA 驱动（Ubuntu）](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/)、[Docker](https://docs.docker.com/engine/install/ubuntu/)、[NVIDIA 容器工具包](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)。
+**If a command fails, see the official documentation**: [NVIDIA drivers (Ubuntu)](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/), [Docker](https://docs.docker.com/engine/install/ubuntu/), [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/).
 
-### 第 2 步：取得编排文件
+### Step 2: Get the compose file
 
-编排文件 `compose.yaml` 写明了要拉哪两个镜像、怎么启动。建一个目录放它，后面的命令都在这个目录里运行：
+The compose file `compose.yaml` says which two images to pull and how to start them. Create a directory for it; run all later commands in this directory:
 
 ```bash
 mkdir -p ~/cyrano && cd ~/cyrano
@@ -191,41 +196,41 @@ mkdir -p ~/cyrano && cd ~/cyrano
 curl -L -o compose.yaml https://github.com/finderlzy/cyrano/raw/main/compose.yaml
 ```
 
-### 第 3 步：拉取镜像
+### Step 3: Pull the images
 
 ```bash
 docker compose pull
 ```
 
-计算容器的镜像要下约 5.7 GB，时间取决于网速。中途断了就再运行一次，已经下完的部分不会重下。
+The compute image is about 5.7 GB to download; how long it takes depends on your connection. If it is interrupted, run it again; finished parts are not downloaded again.
 
-**国内网络**：Docker Hub 在国内直连不通，要让 Docker 走代理。代理软件开了 TUN（全局）模式的不用配；否则按下面配好再拉取。`<代理地址>` 换成代理软件的 HTTP 代理地址，如 `http://127.0.0.1:7890`。
+**Mainland China**: Docker Hub cannot be reached directly from mainland China, so Docker must go through a proxy. If your proxy software runs in TUN (global) mode, nothing needs to be configured; otherwise configure it as below before pulling. Replace `<proxy>` with your proxy software's HTTP proxy address, such as `http://127.0.0.1:7890`.
 
-Ubuntu 上给 Docker 的后台服务配代理：
+On Ubuntu, configure the proxy for the Docker daemon:
 
 ```bash
 sudo mkdir -p /etc/systemd/system/docker.service.d
 ```
 
 ```bash
-printf '[Service]\nEnvironment="HTTP_PROXY=<代理地址>"\nEnvironment="HTTPS_PROXY=<代理地址>"\n' | sudo tee /etc/systemd/system/docker.service.d/http-proxy.conf
+printf '[Service]\nEnvironment="HTTP_PROXY=<proxy>"\nEnvironment="HTTPS_PROXY=<proxy>"\n' | sudo tee /etc/systemd/system/docker.service.d/http-proxy.conf
 ```
 
 ```bash
 sudo systemctl daemon-reload && sudo systemctl restart docker
 ```
 
-Windows 上，代理软件设了系统代理的，Docker Desktop 默认会读到，不用配；没设的在 Docker Desktop 的设置里配：Resources → Proxies，Docker Desktop proxy 选 Manual configuration，HTTP 和 HTTPS 两栏都填 `<代理地址>`，点 Apply。
+On Windows, if your proxy software sets the system proxy, Docker Desktop picks it up by default and nothing needs to be configured. Otherwise set it in Docker Desktop's settings: Resources → Proxies, choose Manual configuration for Docker Desktop proxy, fill `<proxy>` into both the HTTP and HTTPS fields, and click Apply.
 
-跑不通时看官方文档：[Docker 后台服务的代理](https://docs.docker.com/engine/daemon/proxy/)、[Docker Desktop 的代理设置](https://docs.docker.com/desktop/settings-and-maintenance/settings/)。
+If it does not work, see the official documentation: [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/), [Docker Desktop proxy settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/).
 
-### 第 4 步：启动
+### Step 4: Start
 
 ```bash
 docker compose up -d
 ```
 
-**没装容器工具包时**（只有 Ubuntu 会遇到，Windows 不用管）：要用仓库里的工具扫出本机的显卡设备，生成一份覆盖文件，带上它启动。先按[自己打镜像](#自己打镜像)的第 1、2 步装好工具、取得代码，然后在仓库目录里：
+**Without the Container Toolkit** (Ubuntu only; Windows users can ignore this): use a tool in the repository to detect the host's GPU devices and generate an override file, then start with it. First follow steps 1 and 2 of [Build the images yourself](#build-the-images-yourself) to install the tools and get the code, then in the repository directory:
 
 ```bash
 pnpm compose:devices
@@ -235,23 +240,23 @@ pnpm compose:devices
 docker compose -f compose.yaml -f compose.devices.yaml up -d
 ```
 
-### 第 5 步：打开页面
+### Step 5: Open the page
 
-浏览器打开 http://127.0.0.1:3000 。进设置页看环境，清洗、GSV、RVC 都显示就绪就说明部署好了。
+Open http://127.0.0.1:3000 in your browser. Go to the settings page and check the environments: if cleaning, GSV and RVC all show as ready, the deployment is done.
 
-模型不在镜像里，第一次用到时自动下载，进度在任务日志里能看到。国内也能直接下。
+Models are not in the images. They are downloaded automatically the first time they are needed, and the progress shows in the task log. They can also be downloaded directly from mainland China.
 
-### 日常使用
+### Everyday use
 
-都在放 `compose.yaml` 的目录里运行。
+Run these in the directory that holds `compose.yaml`.
 
-| 要做什么 | 命令 |
+| Task | Command |
 |---|---|
-| 停止 | `docker compose down` |
-| 再次启动 | `docker compose up -d` |
-| 看日志 | `docker compose logs server`、`docker compose logs compute` |
+| Stop | `docker compose down` |
+| Start again | `docker compose up -d` |
+| View logs | `docker compose logs server`, `docker compose logs compute` |
 
-**升级**：版本号写在 `compose.yaml` 里，先下载新的 `compose.yaml`，再拉取、启动。
+**Upgrade**: the version is written in `compose.yaml`. Download the new `compose.yaml` first, then pull and start:
 
 ```bash
 curl -L -o compose.yaml https://github.com/finderlzy/cyrano/raw/main/compose.yaml
@@ -261,46 +266,46 @@ curl -L -o compose.yaml https://github.com/finderlzy/cyrano/raw/main/compose.yam
 docker compose pull && docker compose up -d
 ```
 
-你的数据都在 Docker 的命名卷 `cyrano-data` 里，停止、升级、重启都不会丢。**不要**用 `docker compose down -v`，它会把卷一起删掉。
+All your data lives in the Docker named volume `cyrano-data`; stopping, upgrading and restarting never lose it. **Do not** run `docker compose down -v`: it deletes the volumes too.
 
-**没网的机器用模型**：在已经下好模型的机器上，把模型缓存导出成离线包：
-
-```bash
-docker run --rm --user $(id -u):$(id -g) -v cyrano-compute-cache:/var/cyrano/cache -v "$PWD":/pack <计算镜像地址> node /opt/cyrano/agent.mjs models export /pack/cyrano-models.tar
-```
-
-把 `cyrano-models.tar` 拷到没网的机器上，放在当前目录，导入：
+**Using models on an offline machine**: on a machine that already has the models, export the model cache as an offline pack:
 
 ```bash
-docker run --rm -v cyrano-compute-cache:/var/cyrano/cache -v "$PWD":/pack <计算镜像地址> node /opt/cyrano/agent.mjs models import /pack/cyrano-models.tar
+docker run --rm --user $(id -u):$(id -g) -v cyrano-compute-cache:/var/cyrano/cache -v "$PWD":/pack <compute image> node /opt/cyrano/agent.mjs models export /pack/cyrano-models.tar
 ```
 
-`<计算镜像地址>` 就是 `compose.yaml` 里 `compute` 下 `image:` 的值，如 `finderlzy/cyrano-compute:0.1.0`。
+Copy `cyrano-models.tar` to the offline machine, put it in the current directory, and import it:
 
-### 出了问题
+```bash
+docker run --rm -v cyrano-compute-cache:/var/cyrano/cache -v "$PWD":/pack <compute image> node /opt/cyrano/agent.mjs models import /pack/cyrano-models.tar
+```
 
-| 现象 | 先查 |
+`<compute image>` is the `image:` value under `compute` in `compose.yaml`, such as `finderlzy/cyrano-compute:0.1.0`.
+
+### Troubleshooting
+
+| Symptom | Check first |
 |---|---|
-| 页面打不开 | `docker compose ps` 两个容器是否都在运行 |
-| 环境没有就绪 | `docker compose logs compute` |
-| 拉不到镜像 | 国内要给 Docker 配代理，见第 3 步 |
-| 容器里没有显卡 | 驱动版本；Ubuntu 的容器工具包，或改用第 4 步的覆盖文件；Windows 的 WSL2 设置 |
+| The page does not open | `docker compose ps`: are both containers running |
+| Environments are not ready | `docker compose logs compute` |
+| Images cannot be pulled | In mainland China, Docker needs a proxy; see step 3 |
+| No GPU inside the container | Driver version; on Ubuntu the Container Toolkit, or the override file from step 4; on Windows the WSL2 settings |
 
-## 自己打镜像
+## Build the images yourself
 
-想自己从源码做镜像时，按这一节做。打镜像的命令会顺手给镜像打上 `compose.yaml` 里写的名字，做完直接在仓库目录里启动，不会再去拉。
+Follow this section to build the images from source. The build commands also tag the images with the names in `compose.yaml`, so once built you can start directly in the repository directory without pulling.
 
-### 第 1 步：准备工具
+### Step 1: Prepare the tools
 
-先按[部署](#部署)的第 1 步准备好机器。下面的工具在 Ubuntu 和 WSL2 里的 Ubuntu 都一样装。
+First prepare the machine as in step 1 of [Deployment](#deployment). The tools below install the same way on Ubuntu and on Ubuntu in WSL2.
 
-**Git、curl、unzip**：
+**Git, curl, unzip**:
 
 ```bash
 sudo apt update && sudo apt install -y git curl unzip
 ```
 
-**Node 24**，用 nvm 装：
+**Node 24**, installed with nvm:
 
 ```bash
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh | bash
@@ -314,13 +319,13 @@ source ~/.bashrc
 nvm install 24
 ```
 
-**pnpm**：
+**pnpm**:
 
 ```bash
 npm install -g pnpm@12
 ```
 
-**conda**，用 Miniforge，装到 `~/miniforge3`：
+**conda**, using Miniforge, installed to `~/miniforge3`:
 
 ```bash
 curl -L -O "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
@@ -330,15 +335,15 @@ curl -L -O "https://github.com/conda-forge/miniforge/releases/latest/download/Mi
 bash Miniforge3-$(uname)-$(uname -m).sh -b -p ~/miniforge3 && rm Miniforge3-$(uname)-$(uname -m).sh
 ```
 
-全部检查一遍，每条都能显示版本号就齐了：
+Check everything once; if each one prints a version number, you are set:
 
 ```bash
 git --version && node --version && pnpm --version && ~/miniforge3/bin/conda --version
 ```
 
-跑不通时看官方文档：[nvm](https://github.com/nvm-sh/nvm)、[pnpm](https://pnpm.io/installation)、[Miniforge](https://github.com/conda-forge/miniforge)。
+If something fails, see the official documentation: [nvm](https://github.com/nvm-sh/nvm), [pnpm](https://pnpm.io/installation), [Miniforge](https://github.com/conda-forge/miniforge).
 
-### 第 2 步：取得代码
+### Step 2: Get the code
 
 ```bash
 git clone https://github.com/finderlzy/cyrano.git cyrano
@@ -348,15 +353,15 @@ git clone https://github.com/finderlzy/cyrano.git cyrano
 cd cyrano && pnpm install
 ```
 
-后面的命令都在仓库根目录 `cyrano` 里运行。
+Run all later commands in the repository root `cyrano`.
 
-### 第 3 步：准备打镜像的材料
+### Step 3: Prepare the build materials
 
-计算容器里的 GPT-SoVITS 不在打镜像时从网上现装，而是取本机准备好的一份。要准备三样，都放在仓库根目录的 `.cache/` 下（这个目录不进版本库）。
+GPT-SoVITS in the compute container is not installed from the internet during the build; it is taken from a copy prepared on your machine. Prepare three things, all under `.cache/` in the repository root (this directory is not in version control).
 
-**3.1 GPT-SoVITS 源码**
+**3.1 GPT-SoVITS source**
 
-Cyrano 适配的是 GPT-SoVITS 的一个固定版本，取出这个版本：
+Cyrano is adapted to a fixed version of GPT-SoVITS. Check out that version:
 
 ```bash
 git clone https://github.com/RVC-Boss/GPT-SoVITS .cache/gsv/source
@@ -366,21 +371,21 @@ git clone https://github.com/RVC-Boss/GPT-SoVITS .cache/gsv/source
 git -C .cache/gsv/source checkout b4570b876f5c086819ba84e3215472733c6a7b70
 ```
 
-只要源码。不用按 GPT-SoVITS 的说明安装，也不用下它的模型，模型在第一次用到时自动下载。
+Only the source is needed. Do not install it following GPT-SoVITS's instructions, and do not download its models; models are downloaded automatically the first time they are needed.
 
-**3.2 Python 3.10 环境**
+**3.2 Python 3.10 environment**
 
-打镜像时用它下载 pip 包，下一步的两份数据也放在它里面。建一个空环境就行：
+The build uses it to download pip packages, and the two data sets in the next step go inside it. An empty environment is enough:
 
 ```bash
 ~/miniforge3/bin/conda create -y -p .cache/gsv/python python=3.10 pip
 ```
 
-**3.3 英文注音数据和日语词典**
+**3.3 English pronunciation data and Japanese dictionary**
 
-GPT-SoVITS 处理英文和日文要用，体积小（约 10 MB 和 24 MB），会打进镜像。国内网络把下面地址里的 `huggingface.co` 换成 `hf-mirror.com`。
+GPT-SoVITS needs these for English and Japanese. They are small (about 10 MB and 24 MB) and go into the image. In mainland China, replace `huggingface.co` in the URLs below with `hf-mirror.com`.
 
-英文注音数据，解压到环境根目录：
+English pronunciation data, extracted to the environment root:
 
 ```bash
 curl -L -o .cache/nltk_data.zip https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/nltk_data.zip
@@ -390,7 +395,7 @@ curl -L -o .cache/nltk_data.zip https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrai
 unzip -q -o .cache/nltk_data.zip -d .cache/gsv/python && rm .cache/nltk_data.zip
 ```
 
-日语词典，解压到 pyopenjtalk 的目录：
+Japanese dictionary, extracted to the pyopenjtalk directory:
 
 ```bash
 curl -L -o .cache/open_jtalk.tar.gz https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/open_jtalk_dic_utf_8-1.11.tar.gz
@@ -404,25 +409,25 @@ mkdir -p .cache/gsv/python/lib/python3.10/site-packages/pyopenjtalk
 tar -xzf .cache/open_jtalk.tar.gz -C .cache/gsv/python/lib/python3.10/site-packages/pyopenjtalk && rm .cache/open_jtalk.tar.gz
 ```
 
-**准备好之后**，`.cache/` 应该是这样：
+**When done**, `.cache/` should look like this:
 
 ```
 .cache/
 └── gsv/
-    ├── source/                 GPT-SoVITS 源码
-    └── python/                 Python 3.10 环境
-        ├── nltk_data/          英文注音数据
+    ├── source/                 GPT-SoVITS source
+    └── python/                 Python 3.10 environment
+        ├── nltk_data/          English pronunciation data
         └── lib/python3.10/site-packages/pyopenjtalk/
-            └── open_jtalk_dic_utf_8-1.11/   日语词典
+            └── open_jtalk_dic_utf_8-1.11/   Japanese dictionary
 ```
 
-放错了也不用担心，第 4 步打镜像前会逐个核对这些文件，缺什么、哪个不对会直接说出来。
+Don't worry about putting something in the wrong place: before building, step 4 checks each of these files and tells you exactly what is missing or wrong.
 
-已经按官方脚本装过这个版本的 GPT-SoVITS 的，可以不重新准备：打镜像时用 `--models-from` 指向它的源码目录，`--python-from` 指向它的 conda 环境，下 pip 包时用 `--pip <conda 环境>/bin/python`。
+If you have already installed this version of GPT-SoVITS with its official script, you don't need to prepare again: when building, point `--models-from` to its source directory and `--python-from` to its conda environment, and use `--pip <conda env>/bin/python` when downloading pip packages.
 
-### 第 4 步：打镜像
+### Step 4: Build the images
 
-依次运行，每条都要等上一条跑完：
+Run these in order, waiting for each one to finish:
 
 ```bash
 pnpm server:build
@@ -436,9 +441,9 @@ pnpm compute:wheels
 pnpm compute:image
 ```
 
-第一条做服务器容器的镜像；第二条把计算容器要用的 pip 包下到本地（约 4.5 GB）；第三条先核对材料，缺什么会直接说出来，核对通过再做计算容器的镜像。
+The first builds the server image; the second downloads the pip packages the compute container needs (about 4.5 GB); the third checks the materials first, tells you exactly what is missing, and builds the compute image once the check passes.
 
-国内网络慢时，换成国内软件源再跑。下面用的是中科大和 npmmirror 的源，换成别的镜像站也行。`--apt` 要用 http 地址：装包前镜像里还没有根证书，用 https 会失败；包本身有签名校验。
+If downloads are slow in mainland China, switch to domestic mirrors. The ones below are USTC and npmmirror; other mirrors work too. `--apt` must use an http address: the image has no root certificates before packages are installed, so https fails; the packages themselves are signature-checked.
 
 ```bash
 pnpm server:build -- --npm https://registry.npmmirror.com --apt http://mirrors.ustc.edu.cn
@@ -452,15 +457,15 @@ pnpm compute:wheels -- --pypi https://mirrors.ustc.edu.cn/pypi/simple
 pnpm compute:image -- --conda-mirror https://mirrors.ustc.edu.cn/anaconda/cloud/conda-forge
 ```
 
-### 第 5 步：启动
+### Step 5: Start
 
-在仓库目录里：
+In the repository directory:
 
 ```bash
 docker compose up -d
 ```
 
-之后从[部署](#部署)的第 5 步接着做。日常使用也一样，都在仓库目录里运行；升级时拉新代码重做第 4 步：
+Then continue from step 5 of [Deployment](#deployment). Everyday use is the same, run in the repository directory. To upgrade, pull the new code and redo step 4:
 
 ```bash
 git pull && pnpm install
@@ -474,15 +479,15 @@ pnpm server:build && pnpm compute:wheels && pnpm compute:image
 docker compose up -d
 ```
 
-## 开发
+## Development
 
-先按[自己打镜像](#自己打镜像)的第 1 到 3 步装好工具、取得代码、准备好材料，再开发。开发时前后端在本机直接跑，只把计算容器放在 Docker 里，环境从本机挂进去。下面的命令都在仓库根目录里运行。
+First follow steps 1 to 3 of [Build the images yourself](#build-the-images-yourself) to install the tools, get the code and prepare the materials. During development the frontend and backend run directly on your machine; only the compute container runs in Docker, with environments mounted from your machine. Run the commands below in the repository root.
 
-### 第 1 步：准备开发用的材料
+### Step 1: Prepare development materials
 
-开发用的材料比部署多：要一份完整安装的 GPT-SoVITS 环境，还要 RVC 的模型和几个专属 pip 包。GPT-SoVITS 源码沿用第 3.1 步取出的那份。
+Development needs more than deployment: a fully installed GPT-SoVITS environment, plus RVC's models and a few RVC-specific pip packages. The GPT-SoVITS source is the one checked out in step 3.1.
 
-**完整的 GPT-SoVITS 环境**。第 3.2 步建的是空环境，开发要换成用 GPT-SoVITS 官方脚本装好的，先删掉旧的：
+**Full GPT-SoVITS environment**. Step 3.2 created an empty environment; development needs one installed with GPT-SoVITS's official script. Delete the old one first:
 
 ```bash
 rm -rf .cache/gsv/python
@@ -492,7 +497,7 @@ rm -rf .cache/gsv/python
 ~/miniforge3/bin/conda create -y -p .cache/gsv/python python=3.10
 ```
 
-激活它，进源码目录跑官方安装脚本（装依赖、底模、英文注音数据和日语词典、人声分离模型，要下几个 GB）：
+Activate it, go into the source directory and run the official install script (it installs dependencies, pretrained models, the English pronunciation data and Japanese dictionary, and the vocal separation models; several GB to download):
 
 ```bash
 source ~/miniforge3/bin/activate ./.cache/gsv/python
@@ -502,9 +507,9 @@ source ~/miniforge3/bin/activate ./.cache/gsv/python
 cd .cache/gsv/source && bash install.sh --device CU128 --source HF --download-uvr5 && cd -
 ```
 
-国内网络把 `--source HF` 换成 `--source HF-Mirror` 或 `--source ModelScope`。
+In mainland China, replace `--source HF` with `--source HF-Mirror` or `--source ModelScope`.
 
-**RVC 模型**，放进 `.cache/rvc/models`：
+**RVC models**, into `.cache/rvc/models`:
 
 ```bash
 mkdir -p .cache/rvc/models/pretrained_v2
@@ -526,29 +531,29 @@ curl -L -o .cache/rvc/models/pretrained_v2/f0G40k.pth https://huggingface.co/lj1
 curl -L -o .cache/rvc/models/pretrained_v2/f0D40k.pth https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/main/pretrained_v2/f0D40k.pth
 ```
 
-国内网络把地址里的 `huggingface.co` 换成 `hf-mirror.com`。
+In mainland China, replace `huggingface.co` in the URLs with `hf-mirror.com`.
 
-**RVC 专属 pip 包**，按锁定文件下到 `.cache/rvc/pip`：
+**RVC-specific pip packages**, downloaded per the lock file into `.cache/rvc/pip`:
 
 ```bash
 .cache/gsv/python/bin/python -m pip download --no-deps -d .cache/rvc/pip -r packages/plugins/rvc/locks/rvc-cu128.pip.txt
 ```
 
-### 第 2 步：起计算容器
+### Step 2: Start the compute container
 
-打开发用的计算容器镜像（很小，只用本机已有的基础镜像）：
+Build the development compute image (very small; it only uses base images already on your machine):
 
 ```bash
 pnpm compute:build
 ```
 
-用本机的环境做出挂进容器的目录：
+Build the directory mounted into the container from your local environments:
 
 ```bash
 pnpm compute:stage
 ```
 
-起计算容器（3300 端口），再检查它挂上了什么、每份环境齐不齐：
+Start the compute container (port 3300), then check what it mounted and whether each environment is complete:
 
 ```bash
 pnpm compute:start
@@ -558,43 +563,39 @@ pnpm compute:start
 pnpm compute:check
 ```
 
-### 第 3 步：起前后端
+### Step 3: Start the frontend and backend
 
 ```bash
 pnpm dev
 ```
 
-浏览器打开 http://localhost:5173 。后端在 3000 端口，默认连 3300 端口的计算容器。
+Open http://localhost:5173 in your browser. The backend is on port 3000 and connects to the compute container on port 3300 by default.
 
-部署的容器也用 3000 端口，开发前先 `docker compose down` 停掉。
+The deployed containers also use port 3000; stop them with `docker compose down` before developing.
 
-### 第 4 步：跑测试
+### Step 4: Run the tests
 
 ```bash
 pnpm test
 ```
 
-停计算容器：
+Stop the compute container:
 
 ```bash
 pnpm compute:stop
 ```
 
+## Terms of use
 
-## 使用须知
+Only train and dub with voices you have the right to use. Get the person's consent before using someone else's voice, and do not use generated content to impersonate or mislead others. Users bear all consequences of using this project.
 
-> [!CAUTION]
-> 请自行解决数据集授权问题，禁止使用非授权数据集进行训练！任何由于使用非授权数据集进行训练造成的问题，需自行承担全部责任和后果！与仓库、仓库维护者无关。
+## Acknowledgements
 
-只用你有权使用的声音训练和配音。用别人的声音前先取得本人同意，生成的内容不要用来冒充或误导他人。使用本项目产生的后果由使用者自负。
+- [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS): speech synthesis, plus the vocal separation, dereverberation and recognition tools used for cleaning
+- [Retrieval-based-Voice-Conversion-WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI): voice conversion
+- [FFmpeg](https://ffmpeg.org/): audio and video conversion and mixing
+- [Cordis](https://github.com/cordiverse/cordis): plugin framework
 
-## 致谢
+## License
 
-- [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)：语音合成，以及清洗用到的人声分离、去混响、识别等工具
-- [Retrieval-based-Voice-Conversion-WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)：变声
-- [FFmpeg](https://ffmpeg.org/)：音视频转换与混音
-- [Cordis](https://github.com/cordiverse/cordis)：插件框架
-
-## 许可
-
-[MIT](LICENSE)。用到的第三方项目各有自己的许可证，见各项目的仓库。
+[MIT](LICENSE). Third-party projects used here each have their own licenses; see their repositories.
