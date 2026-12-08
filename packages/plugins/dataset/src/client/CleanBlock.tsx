@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isTaskActive, type PreprocessStep } from '@cyrano/shared'
 import type { Task } from '@cyrano/shared'
-import { TaskProgress, apiGet, apiRequest, taskStore, useTask, type StepBlockProps } from '@cyrano/client-util'
+import { ComputeHintView, TaskProgress, apiGet, apiRequest, taskStore, useComputeHint, useTask, type StepBlockProps } from '@cyrano/client-util'
 import { ImportCleanedButton } from './ImportCleaned'
 import { Slices } from './Slices'
 import { UseDirectButton } from './UseDirect'
@@ -13,6 +13,7 @@ import { useDataset } from './useDataset'
 import { canSkipStep, canUseDirectly, cleanReport, messageOf, resumeStep, stepCardLabels, stepCardStates } from './view'
 
 export function CleanBlock({ character, revision, changed, expanded, report }: StepBlockProps) {
+  const compute = useComputeHint()
   const { dataset, error: loadError } = useDataset(character.id, revision)
   const task = useTask(dataset?.taskId ?? null)
   const [steps, setSteps] = useState<PreprocessStep[]>([])
@@ -160,12 +161,13 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
             type="button"
             className="button button-primary"
             data-testid="preprocess-start"
-            disabled={!steps.length}
+            disabled={!steps.length || compute.blocked}
             onClick={() => void start()}
           >
             {task?.status === 'failed' ? '重新清洗' : '开始清洗'}
           </button>
         ) : null}
+        {!busy && dataset.pendingMaterialCount > 0 ? <ComputeHintView hint={compute.hint} /> : null}
         <span className="muted small" data-testid="clean-summary">
           只清洗还没清洗过的素材，已有的切片不动。
         </span>

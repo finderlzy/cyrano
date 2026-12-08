@@ -58,11 +58,13 @@ export function createBuiltinPlugins(options: BuiltinOptions = {}): PluginDefini
     {
       manifest: computeManifest,
       plugin: computePlugin,
-      // 设置里填计算容器的地址；没填就看环境变量（服务器容器里由编排文件给），再没有就用本机起的计算容器。
-      config: (_env, settings) => ({
+      // 地址：设置页保存的（存在 plugins.json 里）最优先；其次是代码里给的、环境变量（服务器容器里由编排文件给）；再没有就用本机起的计算容器。
+      // 地址后面可以接 #口令。保存在这里的是整串，所以 plugins.json 里有口令，数据目录不要外传。
+      config: (env, settings): ComputePluginConfig => ({
         ...(process.env.CYRANO_COMPUTE_URL ? { url: process.env.CYRANO_COMPUTE_URL } : {}),
         ...options.compute,
-        ...(typeof settings.url === 'string' && settings.url ? { url: settings.url } : {}),
+        ...(typeof settings.url === 'string' && settings.url ? { saved: settings.url } : {}),
+        persist: (saved) => env.saveSettings?.('compute', 'url', saved),
       }),
     },
     { manifest: rvcManifest, plugin: rvcPlugin },

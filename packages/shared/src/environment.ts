@@ -1,6 +1,6 @@
 // 环境的共享约定：状态形状和服务接口。
 // 环境在计算容器的镜像里，就绪与否由计算端报告；前端只读这里定义的类型。
-import type { ComputeModelStatus } from './compute'
+import type { ComputeGpuStatus, ComputeModelStatus } from './compute'
 import type { ErrorBody } from './error'
 
 /** 环境整体状态。 */
@@ -41,6 +41,8 @@ export interface EnvironmentStatus {
   computeUrl: string | null
   /** 三份环境分别由计算端报告，可用与否彼此独立。 */
   environments: Record<EnvironmentName, EnvironmentAvailability>
+  /** 计算端的显卡状态；连不上计算端时为 null。 */
+  gpu: ComputeGpuStatus | null
   gsv: GsvStatus
 }
 

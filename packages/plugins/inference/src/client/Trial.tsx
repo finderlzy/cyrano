@@ -11,6 +11,8 @@ import {
   type EngineAreaProps,
   type InferenceParamControlProps,
   type InferenceParamControls,
+  ComputeHintView,
+  useComputeHint,
 } from '@cyrano/client-util'
 import { formatParamValue, inferenceLanguageLabel, messageOf, requestParams, trialModelChoice, trialSentence } from './view'
 
@@ -29,6 +31,7 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const compute = useComputeHint()
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -176,11 +179,12 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
               type="button"
               className="button"
               data-testid="trial-submit"
-              disabled={busy || !ready}
+              disabled={busy || !ready || compute.blocked}
               onClick={() => void submit(modelId)}
             >
               合成试听
             </button>
+            <ComputeHintView hint={compute.hint} />
           </div>
           <ParamsPanel
             params={params}

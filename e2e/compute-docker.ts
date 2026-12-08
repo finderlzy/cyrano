@@ -71,7 +71,7 @@ export async function startDockerCompute(root: string, name: string): Promise<Fa
   }
   console.log(`[e2e] compute container ${container} at ${url}`)
   return {
-    agent: { url, close: async () => undefined },
+    agent: { url, gpuSettled: Promise.resolve({ state: 'ready', driverDir: null, reason: null }), close: async () => undefined },
     url,
     builtins: { compute: { url, pollMs: 100 }, media: installFakeMedia(join(root, 'fake-media')) },
     close: async () => {

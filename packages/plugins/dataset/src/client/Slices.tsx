@@ -104,10 +104,8 @@ export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () =
             <tr>
               {editable ? <th /> : null}
               <th>#</th>
-              <th>试听</th>
-              <th>文本</th>
-              <th>质检</th>
-              <th>校对</th>
+              <th>试听和文本</th>
+              <th>质检和校对</th>
               <th />
             </tr>
           </thead>
@@ -178,22 +176,25 @@ function SliceRow({
           <input type="checkbox" data-testid={`slice-select-${slice.id}`} checked={checked} onChange={(event) => onCheck(event.target.checked)} />
         </td>
       ) : null}
-      <td>
+      <td className="slice-index">
         {slice.index}
         <div className="muted small">{formatDuration(slice.duration)}</div>
       </td>
-      <td>
-        <audio className="slice-audio" controls preload="none" src={`/api/slices/${slice.id}/audio`} data-testid={`slice-audio-${slice.id}`} />
-      </td>
-      <td>
+      <td className="slice-main">
         {editable ? (
-          <div className="row-wrap">
-            <input
-              className="input"
-              data-testid={`slice-text-${slice.id}`}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
+          <textarea
+            className="input"
+            rows={2}
+            data-testid={`slice-text-${slice.id}`}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        ) : (
+          <span data-testid={`slice-text-${slice.id}`}>{slice.text}</span>
+        )}
+        <div className="row-wrap">
+          <audio className="slice-audio" controls preload="none" src={`/api/slices/${slice.id}/audio`} data-testid={`slice-audio-${slice.id}`} />
+          {editable ? (
             <button
               type="button"
               className="button button-quiet"
@@ -203,22 +204,24 @@ function SliceRow({
             >
               保存
             </button>
-          </div>
-        ) : (
-          <span data-testid={`slice-text-${slice.id}`}>{slice.text}</span>
-        )}
-      </td>
-      <td data-testid={`slice-hints-${slice.id}`}>
-        {slice.hints.map((hint) => (
-          <span key={hint} className="status status-warn small" data-hint={hint}>
-            {hintLabels[hint]}
-          </span>
-        ))}
-      </td>
-      <td data-testid={`slice-reviewed-${slice.id}`}>
-        <span className={slice.reviewed ? 'muted small' : 'status status-warn small'}>{slice.reviewed ? '已校对' : '没校对'}</span>
+          ) : null}
+        </div>
       </td>
       <td>
+        <div className="slice-tags">
+          <div className="slice-tags" data-testid={`slice-hints-${slice.id}`}>
+            {slice.hints.map((hint) => (
+              <span key={hint} className="status status-warn small" data-hint={hint}>
+                {hintLabels[hint]}
+              </span>
+            ))}
+          </div>
+          <div data-testid={`slice-reviewed-${slice.id}`}>
+            <span className={slice.reviewed ? 'muted small' : 'status status-warn small'}>{slice.reviewed ? '已校对' : '没校对'}</span>
+          </div>
+        </div>
+      </td>
+      <td className="slice-actions">
         {editable ? (
           <button
             type="button"

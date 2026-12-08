@@ -1,6 +1,8 @@
 // 与 GSV 推理服务通信的最小 HTTP 客户端。
-// 直接用 node:http 连本机地址，不经过任何代理设置。
-import { request } from 'node:http'
+// 请求经计算端转发：计算端在远处（如 Kaggle 的隧道）时地址是 https，所以两种协议都要支持。
+// 不经过任何代理设置。
+import { request as plainRequest } from 'node:http'
+import { request as secureRequest } from 'node:https'
 
 export interface HttpResponse {
   status: number
@@ -18,15 +20,20 @@ export class HttpUnreachable extends Error {
 
 export function httpRequest(
   url: string,
-  options: { method?: string; body?: unknown; timeoutMs?: number } = {},
+  options: { method?: string; body?: unknown; timeoutMs?: number; headers?: Record<string, string> } = {},
 ): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
     const payload = options.body === undefined ? undefined : Buffer.from(JSON.stringify(options.body))
+    const request = new URL(url).protocol === 'https:' ? secureRequest : plainRequest
     const req = request(
       url,
       {
         method: options.method ?? 'GET',
-        headers: payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {},
+        headers: {
+          ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}),
+          // 计算端设了口令时要带上；口令不进错误信息。
+          ...options.headers,
+        },
       },
       (res) => {
         const chunks: Buffer[] = []

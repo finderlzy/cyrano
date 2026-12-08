@@ -1,7 +1,7 @@
 // 模型下载：多来源回退、校验失败换来源、断点续传、并发只下一次、zip 包里取单个文件、离线包导出导入。
 // 来源是本机起的假服务器，文件都是几个字节，不碰网络。
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { candidatesFor, ModelDownloadError, ModelStore, parseRef, type ModelSpec } from '../../src/models'
+import { candidatesFor, ModelDownloadError, ModelStore, parseRef, type ModelSpec, type ModelStoreOptions } from '../../src/models'
 
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
 
@@ -21,16 +21,21 @@ let routes: Map<string, Buffer | number>
 let requests: Array<{ path: string; range: string | undefined }>
 // 按范围取时回的状态码；ModelScope 的小文件回 200，只在 Content-Range 里说明是哪一段。
 let rangeStatus: number
+// 测速用：路径 -> 回应前等多少毫秒；不认范围请求的路径（一律回 200 整个文件）。
+let delays: Map<string, number>
+let noRange: Set<string>
 
-function handle(req: IncomingMessage, res: ServerResponse) {
+async function handle(req: IncomingMessage, res: ServerResponse) {
   const path = decodeURIComponent(new URL(req.url!, 'http://x').pathname)
   const range = req.headers.range
   requests.push({ path, range })
   const entry = routes.get(path)
+  const delay = delays.get(path)
+  if (delay) await new Promise((done) => setTimeout(done, delay))
   if (entry === undefined) return void res.writeHead(404).end()
   if (typeof entry === 'number') return void res.writeHead(entry).end()
   const total = entry.length
-  if (!range) return void res.writeHead(200, { 'content-length': total }).end(entry)
+  if (!range || noRange.has(path)) return void res.writeHead(200, { 'content-length': total }).end(entry)
   const match = /bytes=(\d*)-(\d*)/.exec(range)!
   let start: number
   let end: number
@@ -50,6 +55,8 @@ beforeEach(async () => {
   routes = new Map()
   requests = []
   rangeStatus = 206
+  delays = new Map()
+  noRange = new Set()
   server = createServer(handle)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -83,7 +90,7 @@ function spec(extra: Partial<ModelSpec> = {}): ModelSpec {
 
 const endpoints = () => ({ modelscope: `${base}/ms`, hfMirror: `${base}/mirror`, huggingface: `${base}/hf` })
 
-function store(models: ModelSpec = spec(), cache = join(dir, 'cache'), root = join(dir, 'root')) {
+function store(models: ModelSpec = spec(), cache = join(dir, 'cache'), root = join(dir, 'root'), extra: Partial<ModelStoreOptions> = {}) {
   mkdirSync(root, { recursive: true })
   return new ModelStore({
     cacheDir: cache,
@@ -91,13 +98,81 @@ function store(models: ModelSpec = spec(), cache = join(dir, 'cache'), root = jo
     endpoints: endpoints(),
     retryDelayMs: 0,
     logIntervalMs: 0,
+    ...extra,
   })
 }
+
+// 测速用的选项：阈值压到 1 字节，计时只取 4 字节，超时由各用例定。
+const speedOptions = (timeout = 5000): Partial<ModelStoreOptions> => ({ speedTestMinBytes: 1, speedTestBytes: 4, speedTestTimeoutMs: timeout })
 
 const msPath = (file: string) => `/ms/models/o/r/resolve/master/${file}`
 const mirrorPath = (file: string) => `/mirror/o/r/resolve/main/${file}`
 const hfPath = (file: string) => `/hf/o/r/resolve/main/${file}`
 const cached = (...path: string[]) => join(dir, 'cache', 'models', 'gsv', 'test', ...path)
+
+describe('测速', () => {
+  const one = () => spec({ files: [{ path: 'a.bin', size: A.length, sha256: sha(A) }] })
+  const speedRequests = () => requests.filter((item) => item.range === 'bytes=0-3')
+  const line = (lines: string[]) => lines.find((item) => item.startsWith('测速'))!
+
+  it('按用时排：最快的先试，日志写一行测速结果，计时请求只取开头', async () => {
+    routes.set(msPath('a.bin'), A)
+    routes.set(mirrorPath('a.bin'), A)
+    routes.set(hfPath('a.bin'), A)
+    delays.set(msPath('a.bin'), 600)
+    delays.set(hfPath('a.bin'), 200)
+    const lines: string[] = []
+    await store(one(), undefined, undefined, speedOptions()).ensure(['gsv/test'], { onLine: (item) => lines.push(item) })
+    expect(line(lines)).toMatch(/^测速 gsv\/test\/a\.bin：.*→ 先用 hf-mirror$/)
+    expect(lines.find((item) => item.startsWith('下载'))).toContain('来源 hf-mirror')
+    expect(speedRequests().length).toBe(3)
+    expect(readFileSync(cached('a.bin'))).toEqual(A)
+  })
+
+  it('不认范围请求的来源排最后，不参加测速', async () => {
+    routes.set(msPath('a.bin'), A)
+    routes.set(mirrorPath('a.bin'), A)
+    routes.set(hfPath('a.bin'), A)
+    noRange.add(mirrorPath('a.bin'))
+    delays.set(msPath('a.bin'), 300)
+    const lines: string[] = []
+    await store(one(), undefined, undefined, speedOptions()).ensure(['gsv/test'], { onLine: (item) => lines.push(item) })
+    expect(line(lines)).toMatch(/hf-mirror 不测（不支持断点续传）/)
+    expect(line(lines)).toMatch(/→ 先用 huggingface$/)
+    expect(lines.find((item) => item.startsWith('下载'))).toContain('来源 huggingface')
+    expect(readFileSync(cached('a.bin'))).toEqual(A)
+  })
+
+  it('超时的排在快的后面，但仍然可用', async () => {
+    routes.set(msPath('a.bin'), A)
+    routes.set(mirrorPath('a.bin'), A)
+    delays.set(msPath('a.bin'), 600)
+    const lines: string[] = []
+    await store(one(), undefined, undefined, speedOptions(150)).ensure(['gsv/test'], { onLine: (item) => lines.push(item) })
+    expect(line(lines)).toMatch(/ModelScope 超时/)
+    expect(line(lines)).toMatch(/→ 先用 hf-mirror$/)
+    expect(readFileSync(cached('a.bin'))).toEqual(A)
+  })
+
+  it('全部测不出快的时保持原顺序，超时的来源仍能下完', async () => {
+    routes.set(msPath('a.bin'), A)
+    delays.set(msPath('a.bin'), 600)
+    const lines: string[] = []
+    await store(one(), undefined, undefined, speedOptions(150)).ensure(['gsv/test'], { onLine: (item) => lines.push(item) })
+    expect(line(lines)).toMatch(/→ 没有测出快的，按原顺序$/)
+    expect(lines.find((item) => item.startsWith('下载'))).toContain('来源 ModelScope')
+    expect(readFileSync(cached('a.bin'))).toEqual(A)
+  })
+
+  it('小文件（不到 50 MB）不测速，也不写测速日志', async () => {
+    routes.set(msPath('a.bin'), A)
+    const lines: string[] = []
+    await store(one()).ensure(['gsv/test'], { onLine: (item) => lines.push(item) })
+    expect(requests.some((item) => item.range === 'bytes=0-2097151')).toBe(false)
+    expect(lines.some((item) => item.startsWith('测速'))).toBe(false)
+    expect(readFileSync(cached('a.bin'))).toEqual(A)
+  })
+})
 
 describe('来源地址', () => {
   it('ModelScope 一处，huggingface 展开成 hf-mirror 和 huggingface.co，顺序按清单里的来源', () => {
@@ -304,6 +379,45 @@ describe('zip 包里的文件', () => {
     await store(model).ensure(['gsv/test#first'])
     expect(readFileSync(cached('a.bin'))).toEqual(A)
   })
+
+  it('包这边取到一半断了，不清掉前一个来源下了一半的临时文件：之后照样从那里接着下', async () => {
+    const model = spec({
+      sources: [
+        { site: 'modelscope', repo: 'o/r' },
+        { site: 'modelscope', repo: 'o/pack', archive: 'all.zip' },
+      ],
+    })
+    const zip = zipWith('sub/b.bin', B)
+    const pack = '/ms/models/o/pack/resolve/master/all.zip'
+    mkdirSync(cached('sub'), { recursive: true })
+    writeFileSync(cached('sub', 'b.bin.part'), B.subarray(0, 8))
+    // 直连这次 503；包的目录和文件头取得到，数据那一段开始传了、传两个字节就断：两处都失败。
+    routes.set(msPath('sub/b.bin'), 503)
+    routes.set(pack, zip)
+    server.removeAllListeners('request')
+    server.on('request', (req, res) => {
+      const range = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '')
+      const start = Number(range?.[1])
+      const end = Number(range?.[2])
+      if (req.url?.endsWith('all.zip') && range && end - start + 1 !== 30) {
+        requests.push({ path: pack, range: req.headers.range })
+        res.writeHead(206, { 'content-range': `bytes ${start}-${end}/${zip.length}`, 'content-length': end - start + 1 })
+        res.write(zip.subarray(start, start + 2))
+        return void setTimeout(() => res.destroy(), 20)
+      }
+      handle(req, res)
+    })
+    await expect(store(model).ensure(['gsv/test#second'])).rejects.toThrow(ModelDownloadError)
+    expect(readFileSync(cached('sub', 'b.bin.part'))).toEqual(B.subarray(0, 8))
+    expect(existsSync(cached('sub', 'b.bin.part.member'))).toBe(false)
+
+    // 直连恢复：只取剩下的字节。
+    routes.set(msPath('sub/b.bin'), B)
+    requests = []
+    await store(model).ensure(['gsv/test#second'])
+    expect(readFileSync(cached('sub', 'b.bin'))).toEqual(B)
+    expect(requests.find((item) => item.path === msPath('sub/b.bin'))!.range).toBe('bytes=8-')
+  })
 })
 
 describe('环境根目录里的链接', () => {
@@ -366,5 +480,90 @@ describe('离线包', () => {
 
   it('什么都没下好时导出报错', async () => {
     await expect(store().exportPack(join(dir, 'empty.tar'))).rejects.toThrow(/没有东西可打包/)
+  })
+})
+
+describe('预置缓存（只读，主缓存没有的文件从这里用）', () => {
+  const seedDirOf = (seed: string) => join(seed, 'models', 'gsv', 'test')
+
+  // 预置缓存里的快照：相对路径、是不是链接、内容。
+  function snapshot(seed: string) {
+    return readdirSync(seed, { recursive: true }).map((path) => {
+      const full = join(seed, String(path))
+      const info = lstatSync(full)
+      return { path: String(path), link: info.isSymbolicLink(), content: info.isFile() ? readFileSync(full).toString('hex') : null }
+    })
+  }
+
+  function seeded(seed: string, models: ModelSpec = spec()) {
+    mkdirSync(join(dir, 'root'), { recursive: true })
+    return new ModelStore({
+      cacheDir: join(dir, 'cache'),
+      seedDir: seed,
+      environments: { gsv: { root: join(dir, 'root'), models: { test: models } } },
+      endpoints: endpoints(),
+      retryDelayMs: 0,
+      logIntervalMs: 0,
+    })
+  }
+
+  it('主缓存没有、预置缓存有时能用上：不下载，链接进主缓存，脚本那边照常读到', async () => {
+    const seed = join(dir, 'seed')
+    mkdirSync(join(seedDirOf(seed), 'sub'), { recursive: true })
+    writeFileSync(join(seedDirOf(seed), 'a.bin'), A)
+    writeFileSync(join(seedDirOf(seed), 'sub', 'b.bin'), B)
+    const s = seeded(seed)
+    await s.link()
+    expect(s.status()[0]!.files.map((file) => file.present)).toEqual([true, true])
+    await s.ensure(['gsv/test'])
+    expect(requests).toHaveLength(0)
+    expect(readlinkSync(cached('a.bin'))).toBe(join(seedDirOf(seed), 'a.bin'))
+    expect(readFileSync(cached('sub', 'b.bin'))).toEqual(B)
+    expect(readFileSync(join(dir, 'root', 'models', 'test', 'a.bin'))).toEqual(A)
+  })
+
+  it('预置缓存不会被写：快照前后一样，缺的文件下到主缓存，不往预置目录里放东西', async () => {
+    const seed = join(dir, 'seed')
+    mkdirSync(seedDirOf(seed), { recursive: true })
+    writeFileSync(join(seedDirOf(seed), 'a.bin'), A)
+    const before = snapshot(seed)
+    routes.set(msPath('sub/b.bin'), B)
+    const s = seeded(seed)
+    await s.link()
+    await s.ensure(['gsv/test'])
+    expect(requests.map((request) => request.path)).toEqual([msPath('sub/b.bin')])
+    expect(snapshot(seed)).toEqual(before)
+    expect(lstatSync(cached('sub', 'b.bin')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(cached('sub', 'b.bin'))).toEqual(B)
+  })
+
+  it('预置缓存里大小不对的文件不用，照常下载到主缓存', async () => {
+    const seed = join(dir, 'seed')
+    mkdirSync(seedDirOf(seed), { recursive: true })
+    writeFileSync(join(seedDirOf(seed), 'a.bin'), 'AAA')
+    routes.set(msPath('a.bin'), A)
+    routes.set(msPath('sub/b.bin'), B)
+    const s = seeded(seed)
+    await s.link()
+    expect(s.status()[0]!.files[0]!.present).toBe(false)
+    await s.ensure(['gsv/test'])
+    expect(readFileSync(cached('a.bin'))).toEqual(A)
+    expect(lstatSync(cached('a.bin')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(seedDirOf(seed), 'a.bin'))).toEqual(Buffer.from('AAA'))
+  })
+
+  it('预置缓存里的文件导出离线包：包里是真内容而不是链接，导进别处可用', async () => {
+    const seed = join(dir, 'seed')
+    mkdirSync(join(seedDirOf(seed), 'sub'), { recursive: true })
+    writeFileSync(join(seedDirOf(seed), 'a.bin'), A)
+    writeFileSync(join(seedDirOf(seed), 'sub', 'b.bin'), B)
+    const s = seeded(seed)
+    await s.link()
+    const pack = join(dir, 'seeded.tar')
+    expect(await s.exportPack(pack)).toBe(2)
+    const restored = store(spec(), join(dir, 'cache-r'))
+    expect((await restored.importPack(pack)).imported).toHaveLength(2)
+    expect(readFileSync(join(dir, 'cache-r', 'models', 'gsv', 'test', 'sub', 'b.bin'))).toEqual(B)
+    expect(lstatSync(join(dir, 'cache-r', 'models', 'gsv', 'test', 'a.bin')).isSymbolicLink()).toBe(false)
   })
 })

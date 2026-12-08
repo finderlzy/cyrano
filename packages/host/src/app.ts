@@ -8,7 +8,7 @@ import Server, { type Request } from '@cordisjs/plugin-server'
 import { ErrorCodes, type PluginSummary } from '@cyrano/shared'
 import { AppError, json } from '@cyrano/server-util'
 import { builtinPlugins } from './builtins'
-import { loadPluginConfig } from './plugin-config'
+import { loadPluginConfig, savePluginConfig } from './plugin-config'
 import { resolveRuntimePaths, type RuntimePaths } from './paths'
 import { RequestGateServiceImpl } from './request-gate'
 import {
@@ -132,6 +132,17 @@ export async function createHost(options: HostOptions = {}): Promise<Host> {
     configFile,
     definitions.map((definition) => definition.manifest),
   )
+
+  // 插件在页面上改的设置写回配置文件；开关和用户手写的其他设置原样保留。
+  env.saveSettings = (plugin, key, value) => {
+    const entry = config.plugins[plugin]
+    if (!entry) return
+    const settings = { ...entry.settings }
+    if (value === null) delete settings[key]
+    else settings[key] = value
+    config.plugins[plugin] = { ...entry, settings }
+    savePluginConfig(configFile, config)
+  }
 
   const ctx = new Context()
   if (options.quiet) ctx.intercept('logger', { level: 0 })

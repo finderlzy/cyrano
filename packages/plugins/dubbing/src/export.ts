@@ -60,10 +60,12 @@ export function exportTask(store: DubbingStore, media: MediaTools): TaskTypeDefi
       }
 
       if (step === 'subtitle') {
-        // 字幕跟着配音的时长走：合成出的声音比原来的字幕长，字幕就延到声音结束；没有配音的句子按原时间。
+        // 字幕跟着配音走：声音比原来的字幕长，字幕就延到声音结束，不比声音先消失；声音短的不缩，留够读的时间。
+        // 只看真正混进音轨的句子（和配音音轨同一份名单）：过期、静音的句子音轨里没有声音，按原时间。
+        const dubbed = new Map(store.exportLines(project).map((line) => [line.id, line.start + line.duration]))
         const lines = store.allLines(project).map((line) => ({
           ...line,
-          end: line.audioDuration !== null ? line.start + line.audioDuration : line.end,
+          end: Math.max(line.end, dubbed.get(line.id) ?? line.end),
         }))
         await writeFile(join(work, 'subtitle.srt'), toSrt(lines))
         await store.finishExport(row.id)

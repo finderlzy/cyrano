@@ -149,12 +149,41 @@ p {
 }
 
 .table-scroll .table {
-  min-width: 720px;
+  min-width: 520px;
+}
+
+/* 校对切片表：试听放在文本下面，质检和校对两列并成一列，让文本列拿到大部分宽度，长句能折行看全。 */
+.slice-index {
+  white-space: nowrap;
+}
+
+.slice-main {
+  width: 100%;
+}
+
+.slice-main > .input {
+  width: 100%;
+  margin-bottom: 6px;
+  /* 文本框随内容长高，长句不用滚动也看得全。 */
+  field-sizing: content;
+  min-height: 2.6em;
 }
 
 .slice-audio {
-  width: 200px;
+  width: 100%;
+  max-width: 220px;
   height: 34px;
+}
+
+.slice-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.slice-actions .button {
+  display: block;
 }
 
 .table th {
@@ -2020,4 +2049,24 @@ textarea.input {
 /* 用途选项的说明：缩进到单选框文字之下 */
 .purpose-note {
   padding-left: 24px;
+}
+
+/* 按钮旁边的计算端提示 */
+.compute-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

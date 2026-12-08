@@ -46,10 +46,10 @@ const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 // 显卡相关的变量要传下去，其余一律不带。
 const PASS_THROUGH = ['CUDA_VISIBLE_DEVICES', 'NVIDIA_VISIBLE_DEVICES', 'NVIDIA_DRIVER_CAPABILITIES', 'LANG', 'LC_ALL', 'TZ']
 
-/** 起进程用的环境变量：系统部分、环境自带的、调用方给的，后者覆盖前者。 */
+/** 起进程用的环境变量：系统部分、环境自带的、调用方给的，后者覆盖前者；显卡驱动目录并进 LD_LIBRARY_PATH。 */
 export function processEnv(
   spec: EnvironmentSpec,
-  options: { home: string; tmp: string; vars?: Record<string, string> },
+  options: { home: string; tmp: string; vars?: Record<string, string>; driverDir?: string | null },
 ): { env: Record<string, string>; visible: Record<string, string> } {
   const env: Record<string, string> = {}
   for (const key of PASS_THROUGH) if (process.env[key]) env[key] = process.env[key]!
@@ -67,6 +67,11 @@ export function processEnv(
   const visible: Record<string, string> = { ...(spec.vars ?? {}) }
   if (spec.pythonPath?.length) visible.PYTHONPATH = spec.pythonPath.map((dir) => join(spec.root, dir)).join(delimiter)
   Object.assign(visible, options.vars ?? {})
+  // 显卡驱动目录接在环境自己设的 LD_LIBRARY_PATH 后面（环境自带的库优先），不带计算端自己的。
+  if (options.driverDir) {
+    const own = (visible.LD_LIBRARY_PATH ?? '').split(delimiter).filter(Boolean)
+    if (!own.includes(options.driverDir)) visible.LD_LIBRARY_PATH = [...own, options.driverDir].join(delimiter)
+  }
   return { env: { ...env, ...visible }, visible }
 }
 

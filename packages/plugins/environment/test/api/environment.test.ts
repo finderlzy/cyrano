@@ -67,7 +67,7 @@ describe('GET /api/environment', () => {
     await start()
     const env = await call('GET', '/api/environment')
     expect(env.status).toBe(200)
-    expect(Object.keys(env.body).sort()).toEqual(['computeUrl', 'environments', 'gsv', 'status', 'steps', 'version'])
+    expect(Object.keys(env.body).sort()).toEqual(['computeUrl', 'environments', 'gpu', 'gsv', 'status', 'steps', 'version'])
     expect(env.body.status).toBe('ready')
     expect(typeof env.body.version).toBe('string')
     expect(env.body.steps).toEqual([expect.objectContaining({ id: 'compute', status: 'done' })])

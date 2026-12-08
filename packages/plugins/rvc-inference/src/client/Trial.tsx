@@ -2,10 +2,11 @@
 // 点了模型表某一行的“试听”：换成那个模型；已经选好了音频就直接变声一遍，没选先提示上传。
 import { useEffect, useRef, useState } from 'react'
 import { isTaskActive, rvcPitchMethods, rvcPitchShiftRange, type RvcInference, type RvcModel } from '@cyrano/shared'
-import { TaskProgress, apiGet, apiRequest, useTask, type EngineAreaProps } from '@cyrano/client-util'
+import { ComputeHintView, TaskProgress, apiGet, apiRequest, useComputeHint, useTask, type EngineAreaProps } from '@cyrano/client-util'
 import { messageOf, pitchHint, pitchSummary, trialModelChoice } from './view'
 
 export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
+  const compute = useComputeHint()
   const [models, setModels] = useState<RvcModel[]>([])
   const [modelId, setModelId] = useState<number | null>(null)
   const [pitchMethod, setPitchMethod] = useState<RvcInference['pitchMethod']>('rmvpe')
@@ -114,11 +115,12 @@ export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
               type="button"
               className="button"
               data-testid="rvc-inference-submit"
-              disabled={busy || modelId === null || !file}
+              disabled={busy || modelId === null || !file || compute.blocked}
               onClick={() => void submit(modelId)}
             >
               开始变声
             </button>
+            <ComputeHintView hint={compute.hint} />
           </div>
           <details>
             <summary>音高设置</summary>

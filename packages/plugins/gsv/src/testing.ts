@@ -294,7 +294,7 @@ export interface FakeCompute {
  */
 export async function startFakeCompute(
   root: string,
-  options: { gpu?: boolean; environments?: Record<string, EnvironmentSpec>; port?: number; workspaceTtlMs?: number } = {},
+  options: { gpu?: boolean; environments?: Record<string, EnvironmentSpec>; port?: number; workspaceTtlMs?: number; token?: string } = {},
 ): Promise<FakeCompute> {
   const agent = await startAgent({
     host: '127.0.0.1',
@@ -306,11 +306,13 @@ export async function startFakeCompute(
     idleSweepMs: 50,
     stopGraceMs: 2000,
     workspaceTtlMs: options.workspaceTtlMs,
+    token: options.token,
   })
   return {
     agent,
     url: agent.url,
-    builtins: { compute: { url: agent.url, pollMs: 100 }, media: installFakeMedia(join(root, 'fake-media')) },
+    // 设了口令，地址就写成“地址#口令”，和用户在设置页填的一样。
+    builtins: { compute: { url: options.token ? `${agent.url}#${options.token}` : agent.url, pollMs: 100 }, media: installFakeMedia(join(root, 'fake-media')) },
     close: () => agent.close(),
   }
 }

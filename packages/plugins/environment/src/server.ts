@@ -3,6 +3,8 @@
 import { Service, type Context } from 'cordis'
 import {
   ErrorCodes,
+  type ComputeAddressInfo,
+  type ComputeStatus,
   type EnvironmentService,
   type EnvironmentStatus,
   type ErrorBody,
@@ -10,7 +12,7 @@ import {
   type ModelDownloadState,
   type ModelsOverview,
 } from '@cyrano/shared'
-import { AppError, json } from '@cyrano/server-util'
+import { AppError, json, readJsonObject } from '@cyrano/server-util'
 import { EnvironmentChecker } from './checker'
 import type { EnvironmentCheck } from './types'
 
@@ -25,7 +27,9 @@ export const askCompute: EnvironmentCheck = async (ctx) => {
   if (!compute) return notReady('计算端插件没有开着')
   const status = await compute.refresh()
   if (!status.reachable) {
-    return notReady(`连不上计算容器 ${status.url}`, { compute: status.url, reason: status.error })
+    const message =
+      status.access === 'required' ? '计算容器需要口令' : status.access === 'denied' ? '计算容器的口令不对' : `连不上计算容器 ${status.url}`
+    return notReady(message, { compute: status.url, reason: status.error })
   }
   return null
 }
@@ -46,6 +50,7 @@ function withCompute(ctx: Context, status: EnvironmentStatus): EnvironmentStatus
   return {
     ...status,
     computeUrl: compute?.status().url ?? null,
+    gpu: compute?.status().gpuStatus ?? null,
     environments: {
       cleaning: reported?.clean ?? unavailable,
       gsv: reported?.gsv ?? unavailable,
@@ -142,6 +147,33 @@ export const plugin = {
         )
       }
       json(res, 202, await overview())
+    })
+
+    // 计算端地址：读现在的，或保存一个新的（可带 #口令，空串清掉）。保存后马上换用并连一次，连不上也保存。
+    // 响应里没有口令，只说有没有。
+    const addressInfo = (status: ComputeStatus): ComputeAddressInfo => {
+      const compute = ctx.get('compute')!
+      const outcome =
+        status.reachable
+          ? { result: 'ok' as const, message: '连上了' }
+          : status.access === 'required'
+            ? { result: 'required' as const, message: '连上了，但需要口令' }
+            : status.access === 'denied'
+              ? { result: 'denied' as const, message: '连上了，但口令不对' }
+              : { result: 'unreachable' as const, message: '连不上这个地址' }
+      return { ...compute.address(), ...outcome }
+    }
+    ctx.server.get('/api/environment/compute', async (_req, res) => {
+      const compute = ctx.get('compute')
+      if (!compute) throw AppError.conflict('计算端插件没有开着', ErrorCodes.environmentNotReady)
+      json(res, 200, addressInfo(compute.status()))
+    })
+    ctx.server.put('/api/environment/compute', async (req, res) => {
+      const compute = ctx.get('compute')
+      if (!compute) throw AppError.conflict('计算端插件没有开着', ErrorCodes.environmentNotReady)
+      const body = await readJsonObject(req)
+      if (typeof body.address !== 'string') throw AppError.badRequest('address 必须是字符串')
+      json(res, 200, addressInfo(await compute.setAddress(body.address)))
     })
 
     ctx.server.post('/api/environment/check', async (_req, res) => {

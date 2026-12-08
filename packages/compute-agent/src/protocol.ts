@@ -1,11 +1,17 @@
 // 计算端与计算容器之间的内部约定：计算容器里接收计算任务的程序对外的 HTTP 接口。
 // 浏览器不访问它，只有计算端插件访问；字段和错误码只在这两边之间成立。
 //
+// 口令：计算容器设了 CYRANO_COMPUTE_TOKEN，除 /health 外的请求都要带 Authorization: Bearer <口令>，否则 401 unauthorized。
+//
 // 接口一览（都在计算容器的地址下）：
-//   GET    /health                                   计算容器的状态：各环境是否可用、有没有显卡、能同时跑几个、常驻进程
+//   GET    /health                                   计算容器的状态：各环境是否可用、显卡能不能用、能同时跑几个、常驻进程；设了口令而没带对时只回 HealthMinimal
 //   POST   /workspaces                               建一个临时工作目录
 //   DELETE /workspaces/{id}                          停掉里面的进程，删掉整个目录
 //   PUT    /workspaces/{id}/files/{path}             传一个输入文件（请求体就是内容）
+//   PUT    /workspaces/{id}/files/{path}?offset=     按块上传：请求体追加到已收下的内容之后，offset 必须等于已有的大小，
+//                                                    对不上返回 409 offset_mismatch，details.size 是已有的大小；
+//                                                    带 x-total-size（和 x-sha256）的那一块收满后校验整个文件，通过才算完成（201），否则 200
+//   GET    /workspaces/{id}/files/{path}?partial=1   按块上传已收下多少字节（没有就是 0）；文件已收齐则 complete 为真、size 是文件大小。断线后从这里接着传
 //   POST   /workspaces/{id}/links                    把模型缓存里的文件放进工作目录
 //   GET    /workspaces/{id}/files?dir=               列出文件
 //   GET    /workspaces/{id}/files/{path}             取回一个文件
@@ -14,8 +20,9 @@
 //   POST   /workspaces/{id}/runs/{run}/cancel        取消
 //   GET    /cache/{sha256}                           模型缓存里有没有这个文件
 //   PUT    /cache/{sha256}?name=                     放进模型缓存
-//   POST   /services                                 确保某个常驻进程在跑，返回它
-//   GET    /services/{name}                          常驻进程的状态
+//   POST   /services                                 确保某个常驻进程在跑，立即返回它的状态（还在启动就是 starting）；
+//                                                    启动在后台做，调用方轮询 GET /services/{name}?wait= 直到 running 或带着 failure 停下
+//   GET    /services/{name}?wait=                    常驻进程的状态和最近的输出；带 wait 时还在启动就等到状态变了或 wait 毫秒到了再回（长轮询，最多 30 秒）
 //   DELETE /services/{name}                          停掉常驻进程
 //   GET    /services/{name}/files/{sha256}           常驻进程的临时文件在不在
 //   PUT    /services/{name}/files/{sha256}?name=     给常驻进程传一个临时文件，进程停下时删掉
@@ -24,6 +31,13 @@
 //   POST   /models/ensure                            确保一批模型都在（缺的下载），返回一个任务；带 workspace 时下载期间算该工作目录在用
 //   GET    /models/jobs/{id}?since=&wait=            下载的进度和日志（长轮询），结束时给出成功或失败
 //   GET    /audit                                    最近起过的进程：命令行、工作目录、环境变量，供检查
+
+/** 按块上传的响应：size 是此刻已收下的字节数，complete 表示整个文件已收齐、校验通过。 */
+export interface UploadProgress {
+  path?: string
+  size: number
+  complete: boolean
+}
 
 /** 参数、环境变量和标了模板的文件里可以写的占位符，由计算容器换成它那一侧的路径。 */
 export const placeholders = {
@@ -54,6 +68,8 @@ export const AgentErrorCodes = {
   serviceFailed: 'service_failed',
   serviceStopped: 'service_stopped',
   workspaceBusy: 'workspace_busy',
+  offsetMismatch: 'offset_mismatch',
+  unauthorized: 'unauthorized',
 } as const
 
 /** 模型下载任务的状态。 */
@@ -90,11 +106,44 @@ export interface ServiceInfo {
   exitCode?: number | null
   /** 最近的输出，供排查。 */
   log?: string[]
+  /**
+   * 启动失败的原因，只在启动失败而停下时有：status 是原来同步启动时会回的 HTTP 状态码，error 是那时的响应体。
+   * 启动放到后台后，调用方靠它还原原来的报错。
+   */
+  failure?: { status: number; error: AgentError }
+}
+
+/**
+ * 显卡状态：
+ *   checking        找到了驱动，正在用 torch 试，结果出来前是这个
+ *   none            没有显卡设备
+ *   driver_missing  有显卡设备，但找不到驱动（libcuda.so.1）
+ *   unusable        找到了驱动，但 torch 用不了（显卡太老、驱动太低等），reason 说明原因
+ *   ready           能用
+ */
+export type GpuState = 'checking' | 'none' | 'driver_missing' | 'unusable' | 'ready'
+
+export interface GpuStatus {
+  state: GpuState
+  /** 额外加进子进程 LD_LIBRARY_PATH 的驱动目录；系统自己找得到、或没找到驱动时为 null。 */
+  driverDir: string | null
+  reason: string | null
+}
+
+/** 设了口令而请求没带对时 /health 的回答：只说在线，以及要口令还是口令不对。 */
+export interface HealthMinimal {
+  version: 1
+  online: true
+  auth: 'required' | 'denied'
 }
 
 export interface HealthResponse {
   version: 1
+  /** 设了口令且请求带对了才有。 */
+  auth?: 'ok'
+  /** 真能用显卡，即 gpuStatus.state 为 ready；调用方据此决定用不用 GPU。 */
   gpu: boolean
+  gpuStatus: GpuStatus
   /** 能同时跑几个任务。 */
   concurrency: number
   environments: Record<string, EnvironmentHealth>

@@ -1,7 +1,7 @@
 // 逐句面板：选中一句时出现，分文字、声音、生成历史三块，不混在一行。
 // 改文字、换声音、换模型都不自动补合成（接口带 regenerate:false），句子停在“需要重新生成”，由台词表上方的按钮统一补。
 import { useEffect, useState } from 'react'
-import { VoiceMark, apiGet, apiPatch, apiRequest, explainText, type DubbingVoiceSourceArea } from '@cyrano/client-util'
+import { ComputeHintView, VoiceMark, apiGet, apiPatch, apiRequest, explainText, useComputeHint, type DubbingVoiceSourceArea } from '@cyrano/client-util'
 import type { DubbingDetail, DubbingLine, DubbingLineVersion, VoiceCategory, VoiceSourceInfo } from '@cyrano/shared'
 import { Icon } from './icons'
 import { voiceMarkKind } from './page-view'
@@ -106,6 +106,7 @@ export function LinePanel({
 }) {
   const [text, setText] = useState(line?.text ?? '')
   const [error, setError] = useState<string | null>(null)
+  const compute = useComputeHint()
   useEffect(() => {
     setText(line?.text ?? '')
     setError(null)
@@ -226,10 +227,11 @@ export function LinePanel({
         {line.error ? <LineFailure error={line.error} /> : null}
         {usable && line.category !== 'silent' ? (
           <div className="dub-actions">
-            <button type="button" className="button dub-small" disabled={busy || !line.synthesizable} data-testid="line-regenerate" onClick={() => void regenerateOne()}>
+            <button type="button" className="button dub-small" disabled={busy || !line.synthesizable || compute.blocked} data-testid="line-regenerate" onClick={() => void regenerateOne()}>
               <Icon name="refresh" />
               重新生成这一句
             </button>
+            <ComputeHintView hint={compute.hint} />
           </div>
         ) : null}
       </div>

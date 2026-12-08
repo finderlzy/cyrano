@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EnvironmentStatus } from '@cyrano/shared'
 import { ApiError, apiGet, apiRequest } from '@cyrano/client-util'
-import { availabilityText, connectionLabel, stateLabel } from './view'
+import { AddressForm } from './AddressForm'
+import { availabilityText, connectionLabel, gpuNotice, stateLabel } from './view'
 
 const POLL_MS = 3000
 
@@ -18,6 +19,27 @@ const environments = [
   ['gsv', 'GSV 环境', 'GSV 训练与合成'],
   ['rvc', 'RVC 环境', 'RVC 训练与变声'],
 ] as const
+
+// 显卡不能用时一直显示，没有忽略按钮：不影响继续用，只是用 CPU 跑。
+function GpuNotice({ gpu }: { gpu: EnvironmentStatus['gpu'] }) {
+  const notice = gpuNotice(gpu)
+  if (!notice) return null
+  return (
+    <div className="notice notice-warn" data-testid="env-gpu-notice" data-state={gpu?.state}>
+      <div data-testid="env-gpu-summary">{notice.summary}</div>
+      {notice.lines.map((line) => (
+        <div key={line.text} className="small">
+          {line.text}
+          {line.code ? (
+            <div>
+              <code className="mono">{line.code}</code>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export function EnvironmentBlock() {
   const [status, setStatus] = useState<EnvironmentStatus | null>(null)
@@ -42,7 +64,8 @@ export function EnvironmentBlock() {
     load().catch((reason) => alive.current && setError(messageOf(reason)))
   }, [])
 
-  const waiting = status !== null && status.status !== 'ready'
+  // 显卡还在检查时也要继续读，检查完提示才会更新。
+  const waiting = status !== null && (status.status !== 'ready' || status.gpu?.state === 'checking')
   useEffect(() => {
     if (!waiting) return
     const timer = setInterval(() => load().catch(() => undefined), POLL_MS)
@@ -91,11 +114,13 @@ export function EnvironmentBlock() {
             </div>
           ) : null}
 
+          {gpuNotice(status.gpu) ? <GpuNotice gpu={status.gpu} /> : null}
+
           <div className="box">
             <div className="lrow" data-testid="env-step-compute" data-status={connection?.status ?? 'pending'}>
               <div className="grow">
                 计算端地址
-                <div className="muted small">后端通过这个地址连接计算容器；要改地址，改插件配置文件里 compute 的 url</div>
+                <div className="muted small">Cyrano 通过这个地址连接做计算的计算端</div>
               </div>
               <span className="mono" data-testid="env-url">
                 {status.computeUrl ?? '计算端插件没有开着'}
@@ -120,6 +145,7 @@ export function EnvironmentBlock() {
                 重新检测
               </button>
             </div>
+            <AddressForm onSaved={() => void load().catch(() => undefined)} />
             {connection?.error ? (
               <div className="notice notice-error lrow-note" data-testid="env-step-compute-error">
                 {connection.error.message}

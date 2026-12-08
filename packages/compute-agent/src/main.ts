@@ -4,9 +4,12 @@
 //   CYRANO_COMPUTE_ENVIRONMENTS  环境清单（JSON 文件），默认 /opt/cyrano/environments.json
 //   CYRANO_COMPUTE_HOST          监听地址，默认 0.0.0.0（容器里）
 //   CYRANO_COMPUTE_PORT          端口，默认 3300
+//   CYRANO_COMPUTE_TOKEN         口令；设了，除 /health 外的请求都要带 Authorization: Bearer <口令>。不设就不认证
 //   CYRANO_COMPUTE_WORK          临时工作目录，默认 /var/cyrano/work
 //   CYRANO_COMPUTE_CACHE         模型缓存，默认 /var/cyrano/cache
-//   CYRANO_COMPUTE_GPU           1 或 0，不给就看有没有 NVIDIA 设备
+//   CYRANO_COMPUTE_CACHE_SEED    只读的预置缓存（布局同缓存），主缓存没有的模型文件从这里用；不给就不用
+//   CYRANO_COMPUTE_GPU           1 或 0，直接指定显卡能不能用；不给就自己检测（设备、驱动、torch 能不能用）
+//   CYRANO_COMPUTE_DRIVER_DIR    显卡驱动（libcuda.so.1）所在的目录；给了只看这里，不给就自己找
 //   CYRANO_COMPUTE_WORKSPACE_TTL_MS  工作目录多久没人访问就删，默认一分钟
 import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -58,12 +61,16 @@ const agent = await startAgent({
   port: Number(process.env.CYRANO_COMPUTE_PORT ?? 3300),
   workDir,
   cacheDir,
+  seedDir: process.env.CYRANO_COMPUTE_CACHE_SEED || undefined,
   environments,
+  token: process.env.CYRANO_COMPUTE_TOKEN || undefined,
   gpu: process.env.CYRANO_COMPUTE_GPU === undefined ? undefined : process.env.CYRANO_COMPUTE_GPU === '1',
+  gpuDetect: { driverDir: process.env.CYRANO_COMPUTE_DRIVER_DIR || undefined },
   workspaceTtlMs: process.env.CYRANO_COMPUTE_WORKSPACE_TTL_MS ? Number(process.env.CYRANO_COMPUTE_WORKSPACE_TTL_MS) : undefined,
 })
 console.log(`cyrano 计算容器已启动：${agent.url}`)
 for (const [name, spec] of Object.entries(environments)) console.log(`环境 ${name}：${spec.root}`)
+void agent.gpuSettled.then((gpu) => console.log(`显卡：${gpu.state}${gpu.driverDir ? `，驱动目录 ${gpu.driverDir}` : ''}${gpu.reason ? `，${gpu.reason}` : ''}`))
 
 const shutdown = async () => {
   await agent.close()

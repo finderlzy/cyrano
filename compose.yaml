@@ -9,7 +9,7 @@ name: cyrano
 
 services:
   server:
-    image: finderlzy/cyrano-server:0.2.0
+    image: finderlzy/cyrano-server:0.2.1
     ports:
       - "127.0.0.1:3000:3000"
     environment:
@@ -21,9 +21,12 @@ services:
     restart: unless-stopped
 
   compute:
-    image: finderlzy/cyrano-compute:0.2.0
+    image: finderlzy/cyrano-compute:0.2.1
     # 训练加载数据要用共享内存，docker 默认的 64MB 不够，批一大就卡住。
     shm_size: 2g
+    # environment:
+    #   # 计算端提示"找不到显卡驱动"时，填驱动所在的目录（libcuda.so.1 所在的那一层）。
+    #   CYRANO_COMPUTE_DRIVER_DIR: /usr/local/nvidia/lib64
     volumes:
       - cyrano-compute-cache:/var/cyrano/cache
     deploy:

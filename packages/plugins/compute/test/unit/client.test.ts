@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { createServer, type Server } from 'node:http'
+import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +31,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'cyrano-compute-'))
   const tool = env('tool', {
     'serve.js': `require('node:http').createServer((req, res) => res.end('pong ' + req.url)).listen(Number(process.argv[2]), '127.0.0.1')`,
+    'slow.js': `setTimeout(() => require('node:http').createServer((req, res) => res.end('late')).listen(Number(process.argv[2]), '127.0.0.1'), 600)`,
+    'crash.js': `console.error('boom'); process.exit(3)`,
   })
   agent = await startAgent({
     host: '127.0.0.1',
@@ -54,6 +56,7 @@ describe('计算容器的情况', () => {
   it('连上后报告环境、显卡和能同时跑几个', async () => {
     const status = await client.refresh()
     expect(status).toMatchObject({ url: agent.url, reachable: true, gpu: true, concurrency: 1, error: null })
+    expect(status.gpuStatus).toMatchObject({ state: 'ready', reason: null })
     expect(client.available('tool')).toBe(true)
     expect(client.available('broken')).toBe(false)
     expect(client.available('nope')).toBe(false)
@@ -66,6 +69,66 @@ describe('计算容器的情况', () => {
     expect(status.reachable).toBe(false)
     expect(status.error).toBeTruthy()
     expect(offline.available('tool')).toBe(false)
+  })
+})
+
+describe('等显卡检查做完', () => {
+  // 假的计算端：/health 的显卡状态由测试控制。
+  async function fakeAgent(state: () => string) {
+    const server: Server = createServer((req, res) => {
+      res.setHeader('content-type', 'application/json')
+      res.end(
+        JSON.stringify({
+          version: 1,
+          gpu: state() === 'ready',
+          gpuStatus: { state: state(), driverDir: null, reason: null },
+          concurrency: 1,
+          environments: {},
+          services: [],
+        }),
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
+  }
+
+  it('检查中一直等到有结果，返回新状态', async () => {
+    let state = 'checking'
+    const { server, url } = await fakeAgent(() => state)
+    try {
+      const waiting = new ComputeClient({ url })
+      await waiting.refresh()
+      setTimeout(() => (state = 'ready'), 150)
+      const status = await waiting.waitGpuChecked({ intervalMs: 20 })
+      expect(status.gpuStatus?.state).toBe('ready')
+      expect(status.gpu).toBe(true)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('超时后返回最近一次的状态，不抛错', async () => {
+    const { server, url } = await fakeAgent(() => 'checking')
+    try {
+      const waiting = new ComputeClient({ url })
+      await waiting.refresh()
+      const started = Date.now()
+      const status = await waiting.waitGpuChecked({ timeoutMs: 150, intervalMs: 20 })
+      expect(status.gpuStatus?.state).toBe('checking')
+      expect(Date.now() - started).toBeLessThan(1500)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('不在检查或连不上时马上返回', async () => {
+    await client.refresh()
+    expect((await client.waitGpuChecked()).gpuStatus?.state).toBe('ready')
+    const offline = new ComputeClient({ url: 'http://127.0.0.1:1' })
+    await offline.refresh()
+    const started = Date.now()
+    expect((await offline.waitGpuChecked()).reachable).toBe(false)
+    expect(Date.now() - started).toBeLessThan(500)
   })
 })
 
@@ -189,6 +252,109 @@ describe('临时工作目录', () => {
   })
 })
 
+describe('大文件分块上传', () => {
+  const content = Buffer.from(Array.from({ length: 100 }, (_, index) => String.fromCharCode(97 + (index % 26))).join(''))
+  let proxy: Server | undefined
+  afterEach(async () => {
+    await new Promise((done) => (proxy ? proxy.close(done) : done(undefined)))
+    proxy = undefined
+  })
+
+  const hostFile = () => {
+    mkdirSync(join(root, 'host'), { recursive: true })
+    const file = join(root, 'host', 'big.bin')
+    writeFileSync(file, content)
+    return file
+  }
+
+  // 夹在客户端和计算容器之间的转发：按序号第几次带 offset 的请求出毛病。
+  // drop-request：不转发，直接断开；drop-response：转发了，但把响应断掉。
+  async function brokenProxy(failAt: number | 'all', mode: 'drop-request' | 'drop-response'): Promise<string> {
+    let seen = 0
+    proxy = createServer((req, res) => {
+      const chunked = req.method === 'PUT' && (req.url ?? '').includes('offset=')
+      if (chunked) seen += 1
+      const broken = chunked && (failAt === 'all' || seen === failAt)
+      if (broken && mode === 'drop-request') return void req.socket.destroy()
+      const forward = httpRequest(`${agent.url}${req.url}`, { method: req.method, headers: req.headers }, (back) => {
+        if (broken) return void req.socket.destroy()
+        res.writeHead(back.statusCode ?? 502, back.headers)
+        back.pipe(res)
+      })
+      req.pipe(forward)
+    })
+    await new Promise<void>((done) => proxy!.listen(0, '127.0.0.1', done))
+    return `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+  }
+
+  const small = (url: string, onRequest?: (method: string, path: string) => void) =>
+    new ComputeClient({ url, chunkThreshold: 50, chunkSize: 32, retryDelayMs: 10, onRequest })
+
+  it('超过阈值按块传，每块传完报进度，内容和整体校验都对；不超过的一次传完', async () => {
+    const sent: string[] = []
+    const chunked = small(agent.url, (method, path) => sent.push(`${method} ${path}`))
+    const file = hostFile()
+    const progress: number[] = []
+    await chunked.withWorkspace(async (ws) => {
+      await ws.upload('in/big.bin', file, { onProgress: (fraction) => progress.push(fraction) })
+      const out = join(root, 'host', 'back.bin')
+      await ws.download('in/big.bin', out)
+      expect(readFileSync(out)).toEqual(content)
+    })
+    expect(sent.filter((item) => item.startsWith('PUT'))).toHaveLength(4)
+    expect(progress).toEqual([0.32, 0.64, 0.96, 1, 1])
+    const tiny = join(root, 'host', 'tiny.bin')
+    writeFileSync(tiny, 'abc')
+    sent.length = 0
+    await chunked.withWorkspace(async (ws) => ws.upload('tiny.bin', tiny))
+    expect(sent.filter((item) => item.startsWith('PUT'))).toHaveLength(1)
+  })
+
+  it('中途一块没传到，从计算容器已有的大小接着传，不从头来', async () => {
+    const url = await brokenProxy(2, 'drop-request')
+    const sent: string[] = []
+    const client2 = small(url, (method, path) => sent.push(`${method} ${path}`))
+    await client2.withWorkspace(async (ws) => {
+      await ws.upload('big.bin', hostFile())
+      const out = join(root, 'host', 'back.bin')
+      await ws.download('big.bin', out)
+      expect(readFileSync(out)).toEqual(content)
+    })
+    // 4 块加重传的 1 块，一共 5 次传输；没有从头再来。
+    expect(sent.filter((item) => item.startsWith('PUT'))).toHaveLength(5)
+  })
+
+  it('块传到了但响应丢了：不重复传，也能继续；最后一块的响应丢了也算传完', async () => {
+    for (const failAt of [2, 4]) {
+      const url = await brokenProxy(failAt, 'drop-response')
+      const client2 = small(url)
+      await client2.withWorkspace(async (ws) => {
+        await ws.upload('big.bin', hostFile())
+        const out = join(root, 'host', `back-${failAt}.bin`)
+        await ws.download('big.bin', out)
+        expect(readFileSync(out)).toEqual(content)
+      })
+      await new Promise((done) => proxy!.close(done))
+      proxy = undefined
+    }
+  })
+
+  it('一直失败时重试几次后抛错', async () => {
+    const url = await brokenProxy('all', 'drop-request')
+    const sent: string[] = []
+    const dead = new ComputeClient({
+      url,
+      chunkThreshold: 50,
+      chunkSize: 32,
+      retryDelayMs: 1,
+      uploadRetries: 2,
+      onRequest: (method, path) => sent.push(`${method} ${path}`),
+    })
+    await expect(dead.withWorkspace(async (ws) => ws.upload('big.bin', hostFile()))).rejects.toThrow()
+    expect(sent.filter((item) => item.startsWith('PUT'))).toHaveLength(3)
+  })
+})
+
 describe('常驻进程', () => {
   const request = (idleMs = 60_000) => ({
     name: 'demo',
@@ -237,6 +403,43 @@ describe('常驻进程', () => {
       status: 409,
       code: 'environment_not_ready',
     })
+  })
+
+  // 起服务不在一个请求里等完：POST 立即返回，之后长轮询状态。
+  it('冷启动慢时分几次长轮询，就绪后才返回', async () => {
+    const polling = new ComputeClient({ url: agent.url, serviceWaitMs: 200, onRequest: (method, path) => requests.push(`${method} ${path}`) })
+    const handle = await polling.ensureService({ ...request(), script: { builtin: 'slow.js' } })
+    expect(await (await fetch(`${handle.url}/x`)).text()).toBe('late')
+    expect(requests.filter((line) => line === 'POST /services')).toHaveLength(1)
+    expect(requests.filter((line) => line === 'GET /services/demo').length).toBeGreaterThan(1)
+  })
+
+  it('起不来时抛出计算端记下的 502 和日志', async () => {
+    const error = await client.ensureService({ ...request(), script: { builtin: 'crash.js' } }).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ name: 'ComputeUnavailable', details: { status: 502, code: 'service_failed' } })
+    expect(JSON.stringify((error as { details: { details: unknown } }).details.details)).toContain('boom')
+  })
+
+  it('一直没就绪时，总共只等 startTimeoutMs 加 10 秒', async () => {
+    // 假的计算端：常驻进程永远在启动。
+    const server: Server = createServer((req, res) => {
+      req.resume()
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ name: 'demo', id: 'x', environment: 'tool', status: 'starting', startedAt: '', idleMs: 1 }))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const stuck = new ComputeClient({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` })
+      const started = Date.now()
+      // startTimeoutMs 取负数，让总时长只剩 300 毫秒。
+      await expect(stuck.ensureService({ ...request(), startTimeoutMs: -9_700 })).rejects.toMatchObject({
+        name: 'ComputeUnavailable',
+        message: expect.stringContaining('没有就绪'),
+      })
+      expect(Date.now() - started).toBeLessThan(3000)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
   })
 })
 

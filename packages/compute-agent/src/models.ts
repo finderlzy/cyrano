@@ -5,13 +5,14 @@
 //
 // 位置：缓存卷里 models/<环境>/<模型>/ 下，脚本要的路径（环境根目录里）用符号链接指过去；
 // 开发时本机的模型直接挂在环境根目录里，已经在的就不下，也不建链接。
-// 来源按顺序试：ModelScope，hf-mirror，huggingface；一个文件失败（连不上、不存在、大小或校验值不对）就换下一处。
+// 来源先按速度排：50 MB 以上的文件正式下载前，每处来源取开头 2 MB 计时，快的先试。
+// 一个文件失败（连不上、不存在、大小或校验值不对）就换下一处。
 // 下载先写 .part 临时文件，断了再来时从已有的字节接着下（Range），校验通过后才改成正式名；
 // 同一个文件同时有几个任务要，只下一次，其余的等它。
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, lstatSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, symlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable, Transform } from 'node:stream'
 import { spawn } from 'node:child_process'
@@ -155,6 +156,11 @@ class VerifyError extends Error {}
 export interface ModelStoreOptions {
   /** 缓存卷根目录，模型放在它下面的 models/。 */
   cacheDir: string
+  /**
+   * 预置缓存：只读，布局和缓存一样（seedDir/models/<环境>/<模型>/...）。
+   * 主缓存里没有的文件，它里面有且大小对就直接用：启动时在主缓存里建指向它的符号链接，不复制、不写它。
+   */
+  seedDir?: string
   environments: Record<string, ModelEnvironment>
   endpoints?: ModelEndpoints
   /** 同一个来源出错（不是 404 或校验不对）时重试几次，默认 2 次（共试 2 回）。 */
@@ -165,6 +171,12 @@ export interface ModelStoreOptions {
   logIntervalMs?: number
   /** 测试用：换掉取网页的函数。 */
   fetch?: typeof fetch
+  /** 测速：文件不小于这个大小才测，默认 50 MB。 */
+  speedTestMinBytes?: number
+  /** 测速：每处来源取开头多少字节计时，默认 2 MB。 */
+  speedTestBytes?: number
+  /** 测速：每处来源最多等多久，超时算慢的，默认 10 秒。 */
+  speedTestTimeoutMs?: number
 }
 
 interface InFlight {
@@ -175,6 +187,14 @@ interface InFlight {
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+// 测速的默认值：文件不小于 50 MB 才测；每处来源取开头 2 MB 计时；每处最多等 10 秒。
+const SPEED_TEST_MIN_BYTES = 50 * 1024 * 1024
+const SPEED_TEST_BYTES = 2 * 1024 * 1024
+const SPEED_TEST_TIMEOUT_MS = 10_000
+
+// 测速结果：timed 是用时（秒）；slow 是超时或出错，排在快的后面、仍可用；skip 是不测（不支持范围请求、zip 包），排最后。
+type SpeedResult = { kind: 'timed'; seconds: number } | { kind: 'slow'; reason: string } | { kind: 'skip'; reason: string }
 
 async function sha256Of(file: string): Promise<string> {
   const hash = createHash('sha256')
@@ -226,12 +246,19 @@ export class ModelStore {
     return join(this.modelDir(env, name), file.path)
   }
 
-  // 文件已经在哪：缓存里，或者环境根目录里（开发时挂进来的）。大小对得上才算在。
+  // 预置缓存里的同一个文件（只读）；没有预置缓存就是 null。
+  private seedFile(env: string, name: string, file: ModelFileSpec): string | null {
+    if (!this.options.seedDir) return null
+    return resolve(this.options.seedDir, 'models', env, name, file.path)
+  }
+
+  // 文件已经在哪：缓存里、预置缓存里，或者环境根目录里（开发时挂进来的）。大小对得上才算在。
   private locate(env: string, name: string, file: ModelFileSpec): string | null {
     const spec = this.spec(env, name)
     const environment = this.options.environments[env]!
     const rooted = spec.file ? join(environment.root, spec.path) : join(environment.root, spec.path, file.path)
-    for (const path of [this.cachePath(env, name, file), rooted]) {
+    const seed = this.seedFile(env, name, file)
+    for (const path of [this.cachePath(env, name, file), ...(seed ? [seed] : []), rooted]) {
       try {
         if (statSync(path).size === file.size) return path
       } catch {
@@ -274,6 +301,7 @@ export class ModelStore {
         const target = join(environment.root, spec.path)
         const source = spec.file ? this.cachePath(env, name, spec.files[0]!) : this.modelDir(env, name)
         try {
+          for (const file of spec.files) await this.adoptSeed(env, name, file)
           const existing = lstatSyncOrNull(target)
           if (existing && !existing.isSymbolicLink()) continue
           await mkdir(spec.file ? dirname(source) : source, { recursive: true })
@@ -287,6 +315,20 @@ export class ModelStore {
       }
     }
     return linked
+  }
+
+  // 预置缓存里有、主缓存里没有的文件：在主缓存对应位置建符号链接指过去；之后和普通缓存的文件一样用。
+  private async adoptSeed(env: string, name: string, file: ModelFileSpec): Promise<void> {
+    const seed = this.seedFile(env, name, file)
+    const final = this.cachePath(env, name, file)
+    if (!seed || lstatSyncOrNull(final)) return
+    try {
+      if (statSync(seed).size !== file.size) return
+    } catch {
+      return
+    }
+    await mkdir(dirname(final), { recursive: true })
+    await symlink(seed, final)
   }
 
   /**
@@ -378,8 +420,9 @@ export class ModelStore {
     const final = this.cachePath(env, name, file)
     const part = `${final}.part`
     await mkdir(dirname(final), { recursive: true })
-    const candidates = candidatesFor(spec, file, this.endpoints)
-    if (!candidates.length) throw new Error(`${key}：没有可用的下载来源`)
+    const listed = candidatesFor(spec, file, this.endpoints)
+    if (!listed.length) throw new Error(`${key}：没有可用的下载来源`)
+    const candidates = await this.orderBySpeed(listed, file, key, log)
     const problems: string[] = []
     const attempts = this.options.attempts ?? 2
     for (const candidate of candidates) {
@@ -405,6 +448,71 @@ export class ModelStore {
       }
     }
     throw new Error(`${key}：所有来源都失败（${problems.join('；')}）`)
+  }
+
+  // 大文件先测速，按结果重排来源：快的（按用时）在前，超时或出错的居中，不测的（zip 包、不认范围请求）最后。
+  // 同一档内保持原顺序；小文件不测，原样返回。测速只取开头几个字节，不写进 part。
+  private async orderBySpeed(candidates: Candidate[], file: ModelFileSpec, key: string, log: (line: string) => void): Promise<Candidate[]> {
+    if (file.size < (this.options.speedTestMinBytes ?? SPEED_TEST_MIN_BYTES)) return candidates
+    const results: SpeedResult[] = await Promise.all(
+      candidates.map(async (candidate): Promise<SpeedResult> => (candidate.member ? { kind: 'skip', reason: 'zip 包不测' } : this.speedTest(candidate))),
+    )
+    const rank = (result: SpeedResult) => (result.kind === 'timed' ? 0 : result.kind === 'slow' ? 1 : 2)
+    const seconds = (result: SpeedResult) => (result.kind === 'timed' ? result.seconds : 0)
+    const sorted = candidates
+      .map((candidate, index) => ({ candidate, result: results[index]! }))
+      .sort((a, b) => rank(a.result) - rank(b.result) || seconds(a.result) - seconds(b.result))
+    const text = sorted
+      .map(({ candidate, result }) => {
+        const what =
+          result.kind === 'timed' ? `${result.seconds.toFixed(1)} 秒` : result.kind === 'slow' ? result.reason : `不测（${result.reason}）`
+        return `${candidate.label} ${what}`
+      })
+      .join('，')
+    const first = sorted[0]!.result.kind === 'timed' ? `先用 ${sorted[0]!.candidate.label}` : '没有测出快的，按原顺序'
+    log(`测速 ${key}：${text} → ${first}`)
+    return sorted.map((item) => item.candidate)
+  }
+
+  // 测一处来源：取开头一段计时。不认范围请求（回 200）的记成不测；超时或出错记成慢的。
+  private async speedTest(candidate: Candidate): Promise<SpeedResult> {
+    const bytes = this.options.speedTestBytes ?? SPEED_TEST_BYTES
+    const timeout = this.options.speedTestTimeoutMs ?? SPEED_TEST_TIMEOUT_MS
+    const controller = new AbortController()
+    const started = performance.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<SpeedResult>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        resolve({ kind: 'slow', reason: '超时' })
+      }, timeout)
+    })
+    const measure = (async (): Promise<SpeedResult> => {
+      const response = await this.fetchFn(candidate.url, { headers: { range: `bytes=0-${bytes - 1}` }, signal: controller.signal, redirect: 'follow' })
+      if (response.status === 200) {
+        await response.body?.cancel().catch(() => undefined)
+        return { kind: 'skip', reason: '不支持断点续传' }
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new HttpStatusError(response.status)
+      }
+      if (!response.body) throw new Error('服务器没有返回内容')
+      const reader = response.body.getReader()
+      let got = 0
+      while (got < bytes) {
+        const { done, value } = await reader.read()
+        if (done) break
+        got += value.length
+      }
+      await reader.cancel().catch(() => undefined)
+      return { kind: 'timed', seconds: (performance.now() - started) / 1000 }
+    })().catch((error: unknown): SpeedResult => ({ kind: 'slow', reason: `出错（${error instanceof Error ? error.message : String(error)}）` }))
+    try {
+      return await Promise.race([measure, limit])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   private async verify(part: string, file: ModelFileSpec): Promise<void> {
@@ -545,9 +653,16 @@ export class ModelStore {
         callback(null, chunk)
       },
     })
-    await rm(part, { force: true })
+    // 包里的文件解压着写，接不上断点，只能整个重来；先写到自己的临时文件，取完整了才顶替 part。
+    // 直接写 part 的话，前一个来源下了一半的字节会被清掉，包这边再断，重试时只能从 0 开始。
+    const temp = `${part}.member`
     const stages = found.method === 8 ? [createInflateRaw(), counter] : [counter]
-    await pipeline(Readable.fromWeb(response.body as never), ...(stages as [Transform, Transform]), createWriteStream(part), { signal })
+    try {
+      await pipeline(Readable.fromWeb(response.body as never), ...(stages as [Transform, Transform]), createWriteStream(temp), { signal })
+      await rename(temp, part)
+    } finally {
+      await rm(temp, { force: true })
+    }
   }
 
   // ---- 离线包 ----
@@ -569,7 +684,8 @@ export class ModelStore {
     }
     if (!list.length) throw new Error('缓存里还没有下好的模型，没有东西可打包')
     await mkdir(dirname(output), { recursive: true })
-    await runTar(['-cf', output, '-C', join(this.options.cacheDir, 'models'), '--null', '-T', '-'], `${list.join('\0')}\0`)
+    // --dereference：预置缓存来的文件是符号链接，要把真内容打进包，不能只存链接。
+    await runTar(['-cf', output, '--dereference', '-C', join(this.options.cacheDir, 'models'), '--null', '-T', '-'], `${list.join('\0')}\0`)
     return list.length
   }
 

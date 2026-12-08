@@ -90,6 +90,8 @@ export class GsvManager {
   private readonly options: GsvManagerOptions
   private readonly startTimeoutMs: number
   private handle: ComputeServiceHandle | null = null
+  // 拿到 handle 时计算端的地址；之后地址变了，handle 就作废。
+  private handleComputeUrl: string | null = null
   private starting = false
   private loaded: Loaded | null = null
   // 在跑的这个推理服务是按哪份启动配置拉起的；扩展变了、和它对不上，就说明旧了。
@@ -312,14 +314,22 @@ export class GsvManager {
   }
 
   private alive(handle: ComputeServiceHandle): boolean {
-    const known = this.options.compute().status().services[TTS_SERVICE]
+    const status = this.options.compute().status()
+    // 计算端换了地址，原来的句柄就作废了。
+    if (this.handleComputeUrl !== null && this.handleComputeUrl !== status.url) return false
+    const known = status.services[TTS_SERVICE]
     return !known || (known.id === handle.id && known.status === 'running')
   }
 
   private async ensureAvailable(): Promise<void> {
     if (this.disposed) throw new AppError(409, ErrorCodes.pluginDisabled, 'GSV 适配插件已关闭', { plugin: 'gsv' })
     const compute = this.options.compute()
-    if (compute.available('gsv')) return
+    if (!compute.available('gsv')) await this.refreshUntilAvailable(compute)
+    // 起服务、训练都要看显卡能不能用：计算端还在检查显卡就等它出结果，不然会按 CPU 起。
+    await compute.waitGpuChecked({ signal: this.controller.signal })
+  }
+
+  private async refreshUntilAvailable(compute: ComputeService): Promise<void> {
     // 计算容器可能刚起来，问一次再下结论。
     await compute.refresh()
     if (!compute.available('gsv')) {
@@ -377,6 +387,7 @@ export class GsvManager {
         this.startedWith = key
       }
       this.handle = handle
+      this.handleComputeUrl = this.options.compute().status().url
       return handle
     } catch (error) {
       if (error instanceof AppError) throw error
@@ -429,7 +440,7 @@ export class GsvManager {
     const endpoint = path.split('?')[0]
     let response
     try {
-      response = await httpRequest(`${handle.url}${path}`, options)
+      response = await httpRequest(`${handle.url}${path}`, { ...options, headers: handle.headers })
     } catch (error) {
       if (!(error instanceof HttpUnreachable)) throw error
       throw new AppError(502, ErrorCodes.gsvUnavailable, 'GSV 推理服务没有响应', { endpoint, reason: error.message })

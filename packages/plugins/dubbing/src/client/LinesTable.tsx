@@ -1,7 +1,7 @@
 // 台词表：一句一行，时间、文字、声音、状态；台词表是主角，大部分操作在这里和右边的逐句面板里做完。
 // 表头上方是“生成所有需要重新生成的”；生成好的句子点播放键就能听。几百句一次排出来，在栏内滚动。
 import { useRef, useState, type ReactNode } from 'react'
-import { VoiceMark, type DubbingLineSourceArea } from '@cyrano/client-util'
+import { ComputeHintView, VoiceMark, useComputeHint, type DubbingLineSourceArea } from '@cyrano/client-util'
 import type { DubbingDetail, DubbingLine, LineSourceInfo } from '@cyrano/shared'
 import { dubbingMaterialFacts } from '@cyrano/shared'
 import { Icon } from './icons'
@@ -51,6 +51,7 @@ export function LinesTable({
   const audio = useRef<HTMLAudioElement>(null)
   const [src, setSrc] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const compute = useComputeHint()
 
   const play = (line: DubbingLine) => {
     if (line.audioDuration === null) return
@@ -133,10 +134,11 @@ export function LinesTable({
   return (
     <div className="dub-center">
       <div className="dub-tbl-top">
-        <button type="button" className="button" disabled={busy || dubbing.regenerateCount === 0} data-testid="dubbing-regenerate" onClick={onRegenerate}>
+        <button type="button" className="button" disabled={busy || dubbing.regenerateCount === 0 || compute.blocked} data-testid="dubbing-regenerate" onClick={onRegenerate}>
           <Icon name="refresh" />
           {regenerateLabel(dubbing.regenerateCount)}
         </button>
+        <ComputeHintView hint={compute.hint} />
         {importPanel ? (
           <button type="button" className="button button-quiet" data-testid="dubbing-import-toggle" onClick={() => setImportOpen((open) => !open)}>
             更换台词

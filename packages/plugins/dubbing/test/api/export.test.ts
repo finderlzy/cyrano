@@ -165,6 +165,17 @@ describe('导出', () => {
     expect(videoStreamDigest(write('silent-output.mp4', videoReply.body))).toBe(videoStreamDigest(h.video))
   })
 
+  it('字幕只为音轨里真有声音的句子延长：改成静音的句子按原字幕时间', async () => {
+    const project = await readyProject()
+    const [, second] = (await h.lines(project.id)).items
+    expect((await h.patchLine(project.id, second!.id, { voice: 'silent' })).status).toBe(200)
+    const { record } = await runExport(project.id)
+    const subtitle = ((await h.request(`/api/dubbings/${project.id}/exports/${record.id}/download?kind=subtitle`)).body as Buffer).toString('utf8')
+    expect(subtitle).toContain('00:00:00,000 --> 00:00:02,000')
+    expect(subtitle).toContain('00:00:01,500 --> 00:00:02,500')
+    expect(subtitle).toContain('00:00:03,000 --> 00:00:05,000')
+  })
+
   it('音量不合法、下载不存在的导出、kind 不认识都给出明确错误', async () => {
     const project = await readyProject()
     const bad = await h.export(project.id, { originalVolume: 3 })

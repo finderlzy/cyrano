@@ -7,14 +7,15 @@
 //
 // 脚本只能看到计算容器这一侧的路径：参数、环境变量和标了模板的文件里，占位符都换成这里的目录。
 // 启动时先按环境清单复制数据目录（见 environments.ts 的 copyEnvironmentData），再开始接任务。
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, readdirSync, statSync } from 'node:fs'
-import { link, mkdir, readFile, rename, rm, stat, symlink, writeFile, copyFile } from 'node:fs/promises'
+import { link, mkdir, readFile, rename, rm, stat, symlink, truncate, writeFile, copyFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createNetServer, type AddressInfo } from 'node:net'
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { spawnManaged, type ExitInfo, type ManagedProcess } from '@cyrano/server-util/process'
+import { detectGpu, type GpuDetectOptions } from './gpu'
 import { copyEnvironmentData, environmentHealth, processEnv, type EnvironmentSpec } from './environments'
 import { ModelDownloadError, ModelStore, parseRef, type ModelStoreOptions } from './models'
 import {
@@ -22,6 +23,8 @@ import {
   type AgentError,
   type AuditEntry,
   type FileEntry,
+  type GpuStatus,
+  type HealthMinimal,
   type HealthResponse,
   type ModelJobStatus,
   type RunRequest,
@@ -37,15 +40,23 @@ export interface AgentConfig {
   workDir: string
   /** 模型缓存。 */
   cacheDir: string
+  /** 只读的预置缓存（布局同 cacheDir），主缓存没有的模型文件从这里用，见 models.ts。 */
+  seedDir?: string
   environments: Record<string, EnvironmentSpec>
-  /** 有没有显卡；不给就看有没有 NVIDIA 设备。 */
+  /** 直接指定显卡能不能用（CYRANO_COMPUTE_GPU）：给了就不检测；不给就自己检测。 */
   gpu?: boolean
+  /** 显卡检测的细节（驱动目录、文件系统根、检查函数），测试用。 */
+  gpuDetect?: GpuDetectOptions
+  /** 口令（CYRANO_COMPUTE_TOKEN）。设了，除 /health 外的请求都要带 Authorization: Bearer <口令>；不设就不认证。 */
+  token?: string
   /** 能同时跑几个任务，默认 1。 */
   concurrency?: number
   /** 工作目录多久没人访问就删（宿主没了，任务也就没人要了），默认一分钟。 */
   workspaceTtlMs?: number
   /** 多久查一次空闲和过期，默认一秒。 */
   idleSweepMs?: number
+  /** 显卡还在检查时，起进程最多等多久，默认一分钟。 */
+  gpuWaitMs?: number
   /** 停进程时等它自己退出多久，默认十秒。 */
   stopGraceMs?: number
   /** 模型下载的细节（来源地址、重试），测试用。 */
@@ -54,6 +65,8 @@ export interface AgentConfig {
 
 export interface Agent {
   readonly url: string
+  /** 显卡检测做完后兑现，给出最终状态（启动日志和测试用；/health 不用等它）。 */
+  readonly gpuSettled: Promise<GpuStatus>
   close(): Promise<void>
 }
 
@@ -71,6 +84,12 @@ class HttpError extends Error {
 const notFound = (what: string) => new HttpError(404, AgentErrorCodes.notFound, `${what}不存在`)
 const badRequest = (message: string) => new HttpError(400, AgentErrorCodes.invalidRequest, message)
 
+// 出错时回的状态码和响应体；常驻进程后台启动失败时也照此记下，轮询方拿到的和原来同步返回的一样。
+function errorReply(error: unknown): { status: number; error: AgentError } {
+  if (error instanceof HttpError) return { status: error.status, error: { code: error.code, message: error.message, details: error.details } }
+  return { status: 500, error: { code: 'internal_error', message: error instanceof Error ? error.message : String(error) } }
+}
+
 // 相对路径落在 base 里面才放行。
 function inside(base: string, rel: string): string {
   if (!rel || isAbsolute(rel) || rel.includes('\0')) throw badRequest(`路径不合法：${rel}`)
@@ -86,6 +105,14 @@ const SHA = /^[0-9a-f]{64}$/
 
 function fill(text: string, values: Record<string, string>): string {
   return text.replace(/\{\{(workspace|source|port|service)\}\}/g, (all, key: string) => values[key] ?? all)
+}
+
+// 口令对不对。先各自取摘要再比，长度不同也耗时一样，不泄露口令的长度和前缀。
+function tokenMatches(req: IncomingMessage, token: string): boolean {
+  const header = req.headers.authorization ?? ''
+  const given = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
+  const digest = (text: string) => createHash('sha256').update(text).digest()
+  return timingSafeEqual(digest(given), digest(token)) && given.length > 0
 }
 
 function send(res: ServerResponse, status: number, body?: unknown): void {
@@ -134,6 +161,50 @@ async function receiveFile(req: IncomingMessage, file: string, expected: string 
   }
   await rename(partial, file)
   return digest
+}
+
+/**
+ * 收一块续传的文件内容，追加到“文件名.part-upload”。
+ * offset 必须正好等于已收下的大小，对不上就拒绝并告诉客户端已有多少，客户端据此从那里接着传。
+ * 一块没收完就断了，退回到这块之前的大小，不留半块。
+ * 给了 total 且收满时，校验整个文件的大小和摘要，通过才改成正式文件名；返回是否已收齐。
+ */
+async function receiveChunk(
+  req: IncomingMessage,
+  file: string,
+  offset: number,
+  finish: { total?: number; sha256?: string },
+): Promise<{ size: number; complete: boolean }> {
+  await mkdir(dirname(file), { recursive: true })
+  const partial = `${file}.part-upload`
+  const have = existsSync(partial) ? statSync(partial).size : 0
+  if (offset !== have) {
+    throw new HttpError(409, AgentErrorCodes.offsetMismatch, '偏移量与已收到的大小对不上', { size: have })
+  }
+  try {
+    await pipeline(req, createWriteStream(partial, { flags: offset === 0 ? 'w' : 'a' }))
+  } catch (error) {
+    if (offset === 0) await rm(partial, { force: true })
+    else await truncate(partial, offset).catch(() => undefined)
+    throw error
+  }
+  const size = statSync(partial).size
+  if (finish.total === undefined || size < finish.total) return { size, complete: false }
+  const reject = async (message: string, details: Record<string, unknown>, code: string) => {
+    await rm(partial, { force: true })
+    throw new HttpError(400, code, message, details)
+  }
+  if (size > finish.total) await reject('收到的内容比声明的总大小多', { total: finish.total, size }, AgentErrorCodes.invalidRequest)
+  if (finish.sha256) {
+    const hash = createHash('sha256')
+    await pipeline(createReadStream(partial), hash)
+    const actual = hash.digest('hex')
+    if (actual !== finish.sha256) {
+      await reject('文件内容与摘要对不上', { expected: finish.sha256, actual }, AgentErrorCodes.digestMismatch)
+    }
+  }
+  await rename(partial, file)
+  return { size, complete: true }
 }
 
 function listFiles(base: string, dir: string): FileEntry[] {
@@ -313,22 +384,44 @@ interface Service {
   inflight: number
   lastActive: number
   log: string[]
+  /** 停下时触发，让后台还在等显卡的启动立刻放弃。 */
+  halted: AbortController
+  /** 后台的启动过程，关闭计算端时等它收尾。 */
+  launch: Promise<void> | null
 }
 
 export async function startAgent(config: AgentConfig): Promise<Agent> {
   const workspaces = new Map<string, Workspace>()
   const services = new Map<string, Service>()
-  const starting = new Map<string, Promise<ServiceInfo>>()
   const audit: AuditEntry[] = []
   const ttl = config.workspaceTtlMs ?? 60_000
   const grace = config.stopGraceMs ?? 10_000
-  const gpu = config.gpu ?? (existsSync('/dev/nvidia0') || existsSync('/dev/nvidiactl'))
+  // 显卡检测在后台做，不拖慢启动；结果出来前状态是 checking，gpu 为 false。
+  const gpuDetection = detectGpu(config.environments, { ...config.gpuDetect, override: config.gpu })
+  const gpuWaitMs = config.gpuWaitMs ?? 60_000
   let closed = false
+
+  // 起进程前等显卡检查做完：检查中起的进程会按 CPU 跑，之后也换不回来。
+  // 最多等 gpuWaitMs，超时就按当时的结果起；返回要写进进程日志的说明，没等或等到了就是 null。
+  // 只有起进程的接口调它，上传、/health、模型下载都不等。
+  // signal 触发时不再等（常驻进程在等的时候被停掉了）。
+  const waitForGpu = async (signal?: AbortSignal): Promise<string | null> => {
+    if (gpuDetection.status().state !== 'checking') return null
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), gpuWaitMs)
+    })
+    const aborted = new Promise<'aborted'>((resolve) => signal?.addEventListener('abort', () => resolve('aborted'), { once: true }))
+    const result = await Promise.race([gpuDetection.settled.then(() => 'settled' as const), timeout, aborted])
+    clearTimeout(timer)
+    if (result !== 'timeout') return null
+    return `显卡检查等了 ${Math.round(gpuWaitMs / 1000)} 秒还没做完，按当时的结果（${gpuDetection.status().state}）起进程，可能会用 CPU 跑`
+  }
 
   await mkdir(config.workDir, { recursive: true })
   await mkdir(config.cacheDir, { recursive: true })
   await copyEnvironmentData(config.environments)
-  const models = new ModelStore({ cacheDir: config.cacheDir, environments: config.environments, ...config.models })
+  const models = new ModelStore({ cacheDir: config.cacheDir, seedDir: config.seedDir, environments: config.environments, ...config.models })
   await models.link()
   const modelJobs = new Map<string, ModelJob>()
 
@@ -373,47 +466,48 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
     // 一开始停就标成已停：停下要等几秒，这期间再来要服务的会拉起新的，转发的请求直接得到“已经停下”，
     // 不会被交给正在退出的进程而失败两次。
     service.info.status = 'stopped'
-    if (child) await child.stop(grace)
+    service.halted.abort()
+    // 进程还没起时目录可能正在准备，由后台的启动看到 stopped 后自己删，这里删会和它抢。
+    if (!child) return
+    await child.stop(grace)
     await rm(service.dir, { recursive: true, force: true })
   }
 
-  const launchService = async (request: ServiceRequest): Promise<ServiceInfo> => {
-    const spec = environment(request.environment)
-    if (typeof request.script?.builtin !== 'string') throw badRequest('常驻进程只能跑环境自带的脚本')
-    const script = inside(spec.root, request.script.builtin)
-    const id = newId()
-    const dir = join(config.workDir, `svc-${request.name}-${id}`)
+  // 起常驻进程不在请求里等：经 Cloudflare 隧道访问时，100 秒没有响应的请求会被掐断，
+  // 而等显卡检查加冷启动可能超过这个时长。所以 POST 只做检查、登记一个 starting 的服务就返回，
+  // 下面这段在后台把它拉起来，调用方轮询 GET /services/{name}。
+  // 失败时把原来同步启动会回的状态码和响应体记进 info.failure 再停下，调用方据此还原原来的报错。
+  const launchService = async (
+    service: Service,
+    request: ServiceRequest,
+    spec: EnvironmentSpec,
+    script: string,
+    files: Array<readonly [string, string]>,
+  ): Promise<void> => {
+    const gpuNote = await waitForGpu(service.halted.signal)
+    if (gpuNote) service.log.push(gpuNote)
+    // 等显卡、准备目录期间被停掉（DELETE 或计算端关闭）就不再起进程。
+    if (service.info.status !== 'starting') return
+    const { dir } = service
     await mkdir(join(dir, 'tmp'), { recursive: true })
-    for (const [path, text] of Object.entries(request.files ?? {})) {
-      const file = inside(dir, path)
+    for (const [file, text] of files) {
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, text)
     }
     const port = await freePort()
+    service.port = port
     const values = { port: String(port), service: dir, source: spec.root }
     const args = (request.args ?? []).map((arg) => fill(arg, values))
     const vars = Object.fromEntries(Object.entries(request.vars ?? {}).map(([key, value]) => [key, fill(value, values)]))
-    const { env, visible } = processEnv(spec, { home: dir, tmp: join(dir, 'tmp'), vars })
+    const { env, visible } = processEnv(spec, { home: dir, tmp: join(dir, 'tmp'), vars, driverDir: gpuDetection.driverDir() })
     const argv = [spec.python, '-s', '-u', script, ...args]
     const cwd = await shadowOf(spec.root, join(dir, 'source'))
+    if (service.info.status !== 'starting') {
+      await rm(dir, { recursive: true, force: true })
+      return
+    }
     record({ kind: 'service', environment: request.environment, argv, cwd, vars: visible })
 
-    const service: Service = {
-      info: {
-        name: request.name,
-        id,
-        environment: request.environment,
-        status: 'starting',
-        startedAt: new Date().toISOString(),
-        idleMs: request.idleMs,
-      },
-      dir,
-      port,
-      process: null,
-      inflight: 0,
-      lastActive: Date.now(),
-      log: [],
-    }
     const child = spawnManaged(argv[0]!, argv.slice(1), {
       cwd,
       env,
@@ -424,21 +518,19 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
       },
     })
     service.process = child
-    services.set(request.name, service)
     void child.exited.then((exit) => {
-      service.info.status = 'stopped'
       service.info.exitCode = exit.code
+      // 启动阶段退出由下面的等待循环带着原因标成停下；这里先标的话，轮询方会看到没有原因的 stopped。
+      if (service.info.status !== 'starting') service.info.status = 'stopped'
       void rm(dir, { recursive: true, force: true })
     })
 
     const deadline = Date.now() + (request.startTimeoutMs ?? 180_000)
-    const failed = async (message: string): Promise<never> => {
-      await stopService(service)
-      throw new HttpError(502, AgentErrorCodes.serviceFailed, message, {
+    const failed = (message: string) =>
+      failService(service, new HttpError(502, AgentErrorCodes.serviceFailed, message, {
         exitCode: service.info.exitCode ?? null,
         log: service.log.slice(-40),
-      })
-    }
+      }))
     while (child.running) {
       const ready = await new Promise<boolean>((resolve) => {
         const probe = httpRequest({ host: '127.0.0.1', port, path: request.readyPath, method: 'GET', timeout: 2000 }, (res) => {
@@ -449,10 +541,11 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
         probe.on('timeout', () => probe.destroy())
         probe.end()
       })
-      if (ready && child.running) {
+      // 已被停掉的不再标成 running：停下要等几秒，这期间探测可能还通。
+      if (ready && child.running && service.info.status === 'starting') {
         service.info.status = 'running'
         service.lastActive = Date.now()
-        return { ...service.info }
+        return
       }
       if (Date.now() > deadline) return failed(`常驻进程 ${Math.round((request.startTimeoutMs ?? 180_000) / 1000)} 秒内没有就绪`)
       await sleep(100)
@@ -461,19 +554,53 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
     return failed('常驻进程没能启动')
   }
 
-  const ensureService = async (request: ServiceRequest): Promise<ServiceInfo> => {
+  // 先记下失败原因再停：stopService 一开始就标成 stopped，轮询方看到 stopped 时原因已经在了。
+  const failService = async (service: Service, error: unknown) => {
+    service.info.failure = errorReply(error)
+    await stopService(service)
+  }
+
+  const ensureService = (request: ServiceRequest): ServiceInfo => {
     if (!request.name || !/^[a-z0-9-]+$/.test(request.name)) throw badRequest('常驻进程的名字只能是小写字母、数字和连字符')
+    // 已在跑或正在起的，直接回它此刻的状态，不再起第二个。
     const existing = services.get(request.name)
-    if (existing && existing.info.status === 'running') {
+    if (existing && existing.info.status !== 'stopped') {
       existing.lastActive = Date.now()
       existing.info.idleMs = request.idleMs
       return { ...existing.info }
     }
-    const pending = starting.get(request.name)
-    if (pending) return pending
-    const run = launchService(request).finally(() => starting.delete(request.name))
-    starting.set(request.name, run)
-    return run
+    // 请求本身的错（环境不可用、脚本或文件路径不对）当场报，和原来一样是 409、400。
+    const spec = environment(request.environment)
+    if (typeof request.script?.builtin !== 'string') throw badRequest('常驻进程只能跑环境自带的脚本')
+    const script = inside(spec.root, request.script.builtin)
+    const id = newId()
+    const dir = join(config.workDir, `svc-${request.name}-${id}`)
+    const files = Object.entries(request.files ?? {}).map(([path, text]) => [inside(dir, path), text] as const)
+    const service: Service = {
+      info: {
+        name: request.name,
+        id,
+        environment: request.environment,
+        status: 'starting',
+        startedAt: new Date().toISOString(),
+        idleMs: request.idleMs,
+      },
+      dir,
+      port: 0,
+      process: null,
+      inflight: 0,
+      lastActive: Date.now(),
+      log: [],
+      halted: new AbortController(),
+      launch: null,
+    }
+    services.set(request.name, service)
+    service.launch = launchService(service, request, spec, script, files).catch(async (error: unknown) => {
+      // 进程起来之前出的错：目录归启动过程管，删掉再记失败。
+      if (!service.process) await rm(dir, { recursive: true, force: true })
+      await failService(service, error)
+    })
+    return { ...service.info }
   }
 
   const serviceOf = (name: string): Service => {
@@ -494,6 +621,8 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
     }
     const headers = { ...req.headers }
     delete headers.host
+    // 口令只给计算端自己用，不转给常驻进程。
+    delete headers.authorization
     const upstream = httpRequest(
       { host: '127.0.0.1', port: service.port, path, method: req.method, headers },
       (response) => {
@@ -525,16 +654,31 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
     const method = req.method ?? 'GET'
     const [head, id, sub, ...rest] = parts
 
-    if (method === 'GET' && head === 'health' && parts.length === 1) {
+    // 设了口令就先认证。/health 例外：不带或带错只回最少的信息，让对面分得清“连不上”“口令不对”和“正常”。
+    const token = config.token || undefined
+    const authorized = !token || tokenMatches(req, token)
+    const isHealth = method === 'GET' && head === 'health' && parts.length === 1
+    if (!authorized && !isHealth) {
+      throw new HttpError(401, AgentErrorCodes.unauthorized, req.headers.authorization ? '口令不对' : '需要口令')
+    }
+
+    if (isHealth) {
+      if (!authorized) {
+        const minimal: HealthMinimal = { version: 1, online: true, auth: req.headers.authorization ? 'denied' : 'required' }
+        return send(res, 200, minimal)
+      }
       const environments = Object.fromEntries(
         Object.entries(config.environments).map(([name, spec]) => [name, environmentHealth(spec)]),
       )
+      const gpuStatus = gpuDetection.status()
       const body: HealthResponse = {
         version: 1,
-        gpu,
+        gpu: gpuStatus.state === 'ready',
+        gpuStatus,
         concurrency: config.concurrency ?? 1,
         environments,
         services: [...services.values()].map((service) => ({ ...service.info })),
+        ...(token ? { auth: 'ok' as const } : {}),
       }
       return send(res, 200, body)
     }
@@ -615,14 +759,36 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
           return send(res, 200, { files: listFiles(ws.dir, url.searchParams.get('dir') ?? '') })
         }
         const target = inside(ws.dir, rest.join('/'))
+        const template = async () => {
+          if (req.headers['x-template'] !== '1') return
+          const text = fill(await readFile(target, 'utf8'), { workspace: ws.dir })
+          await writeFile(target, text)
+          record({ kind: 'template', text })
+        }
+        // 续传：已收下多少，供客户端断线后接着传。
+        if (method === 'GET' && url.searchParams.has('partial')) {
+          const partial = `${target}.part-upload`
+          if (existsSync(partial)) return send(res, 200, { size: statSync(partial).size, complete: false })
+          // 最后一块的响应丢了、文件其实已经收齐的情况：告诉客户端已经完成。
+          if (existsSync(target) && statSync(target).isFile()) return send(res, 200, { size: statSync(target).size, complete: true })
+          return send(res, 200, { size: 0, complete: false })
+        }
+        if (method === 'PUT' && url.searchParams.has('offset')) {
+          const offset = Number(url.searchParams.get('offset'))
+          if (!Number.isSafeInteger(offset) || offset < 0) throw badRequest('offset 要是非负整数')
+          const totalHeader = req.headers['x-total-size']
+          const total = totalHeader === undefined ? undefined : Number(totalHeader)
+          if (total !== undefined && !(Number.isSafeInteger(total) && total >= 0)) throw badRequest('x-total-size 要是非负整数')
+          const sha256 = req.headers['x-sha256'] as string | undefined
+          const received = await receiveChunk(req, target, offset, { total, sha256 })
+          if (!received.complete) return send(res, 200, { path: rest.join('/'), size: received.size, complete: false })
+          await template()
+          return send(res, 201, { path: rest.join('/'), size: (await stat(target)).size, complete: true })
+        }
         if (method === 'PUT') {
           const expected = req.headers['x-sha256'] as string | undefined
           await receiveFile(req, target, expected)
-          if (req.headers['x-template'] === '1') {
-            const text = fill(await readFile(target, 'utf8'), { workspace: ws.dir })
-            await writeFile(target, text)
-            record({ kind: 'template', text })
-          }
+          await template()
           return send(res, 201, { path: rest.join('/'), size: (await stat(target)).size })
         }
         if (method === 'GET') {
@@ -652,14 +818,17 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
           if ('builtin' in body.script && typeof body.script.builtin === 'string') script = inside(spec.root, body.script.builtin)
           else if ('path' in body.script && typeof body.script.path === 'string') script = inside(ws.dir, body.script.path)
           else throw badRequest('script 要给 builtin 或 path')
+          // 等待期间这个工作目录算在用：上面的 inflight 到请求结束才放回。
+          const gpuNote = await waitForGpu()
           const values = { workspace: ws.dir, source: spec.root }
           const args = (body.args ?? []).map((arg) => fill(String(arg), values))
           const vars = Object.fromEntries(Object.entries(body.vars ?? {}).map(([key, value]) => [key, fill(String(value), values)]))
           const cwd = body.cwd === 'source' ? await shadowOf(spec.root, join(ws.dir, '.source')) : ws.dir
-          const { env, visible } = processEnv(spec, { home: ws.dir, tmp: join(ws.dir, '.tmp'), vars })
+          const { env, visible } = processEnv(spec, { home: ws.dir, tmp: join(ws.dir, '.tmp'), vars, driverDir: gpuDetection.driverDir() })
           const argv = [spec.python, '-s', '-u', script, ...args]
           record({ kind: 'run', environment: body.environment, argv, cwd, vars: visible })
           const run = new Run(newId())
+          if (gpuNote) run.push(gpuNote)
           run.process = spawnManaged(argv[0]!, argv.slice(1), {
             cwd,
             env,
@@ -714,9 +883,16 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
     }
 
     if (head === 'services') {
-      if (method === 'POST' && parts.length === 1) return send(res, 200, await ensureService(await readJsonBody<ServiceRequest>(req)))
+      if (method === 'POST' && parts.length === 1) return send(res, 200, ensureService(await readJsonBody<ServiceRequest>(req)))
       const service = serviceOf(id ?? '')
-      if (method === 'GET' && parts.length === 2) return send(res, 200, { ...service.info, log: service.log.slice(-40) })
+      if (method === 'GET' && parts.length === 2) {
+        // 带 wait 是长轮询：还在启动就最多等这么久（不超过 30 秒），状态一变当场回。
+        // 一变就回，调用方才能在空闲计时开始后立刻拿到 running，不会因为轮询间隔比空闲时长还长而错过。
+        const wait = Math.min(30_000, Number(url.searchParams.get('wait') ?? 0) || 0)
+        const until = Date.now() + wait
+        while (service.info.status === 'starting' && Date.now() < until) await sleep(50)
+        return send(res, 200, { ...service.info, log: service.log.slice(-40) })
+      }
       if (method === 'DELETE' && parts.length === 2) {
         await stopService(service)
         return send(res, 204)
@@ -748,11 +924,7 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
 
   const server: Server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
-      const body: AgentError =
-        error instanceof HttpError
-          ? { code: error.code, message: error.message, details: error.details }
-          : { code: 'internal_error', message: error instanceof Error ? error.message : String(error) }
-      const status = error instanceof HttpError ? error.status : 500
+      const { status, error: body } = errorReply(error)
       req.resume()
       if (!res.headersSent) send(res, status, body)
       else res.destroy()
@@ -786,12 +958,14 @@ export async function startAgent(config: AgentConfig): Promise<Agent> {
 
   return {
     url: `http://${host}:${address.port}`,
+    gpuSettled: gpuDetection.settled.then(() => gpuDetection.status()),
     async close() {
       if (closed) return
       closed = true
       clearInterval(sweeper)
       models.close()
       await Promise.all([...services.values()].map(stopService))
+      await Promise.all([...services.values()].map((service) => service.launch))
       await Promise.all([...workspaces.values()].map(destroyWorkspace))
       await new Promise<void>((resolve) => {
         server.close(() => resolve())

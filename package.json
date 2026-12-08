@@ -23,6 +23,7 @@
     "server:build": "pnpm --filter @cyrano/server-image cli build",
     "compose:devices": "pnpm --filter @cyrano/server-image cli devices",
     "data:import": "pnpm --filter @cyrano/server-image cli import",
+    "kaggle:notebook": "node kaggle/build-notebook.mjs",
     "build": "pnpm --filter @cyrano/web build",
     "start": "pnpm --filter @cyrano/host start",
     "test": "pnpm test:unit && pnpm test:api && pnpm test:e2e",

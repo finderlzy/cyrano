@@ -28,6 +28,7 @@ export class EnvironmentChecker {
       version: VERSION,
       steps: [step],
       computeUrl: null,
+      gpu: null,
       environments: {
         cleaning: { available: false, reason: '尚未读取计算端状态' },
         gsv: { available: false, reason: '尚未读取计算端状态' },

@@ -2,7 +2,7 @@
 // 不要求校对，有可用的切片就能训练；没有时按钮灰着并写明原因。训练开始后在模型表里作为一行显示进度。
 import { useEffect, useRef, useState } from 'react'
 import { rvcPitchMethods, type Dataset, type RvcTraining, type RvcTrainingParams } from '@cyrano/shared'
-import { apiGet, apiRequest, type EngineAreaProps } from '@cyrano/client-util'
+import { ComputeHintView, apiGet, apiRequest, useComputeHint, type EngineAreaProps } from '@cyrano/client-util'
 import { messageOf, rvcTrainingBlocker } from './view'
 
 export function RvcTrainButton({ character, revision, changed }: EngineAreaProps) {
@@ -61,6 +61,7 @@ function Dialog({
   onClose(): void
   onStarted(): void
 }) {
+  const compute = useComputeHint()
   const [modelName, setModelName] = useState('')
   const [epochs, setEpochs] = useState(200)
   const [batchSize, setBatchSize] = useState(4)
@@ -147,6 +148,7 @@ function Dialog({
           </div>
         ) : null}
         <div className="modal-actions">
+          <ComputeHintView hint={compute.hint} />
           <button type="button" className="button" data-testid="rvc-training-cancel" onClick={onClose}>
             取消
           </button>
@@ -154,7 +156,7 @@ function Dialog({
             type="button"
             className="button button-primary"
             data-testid="rvc-training-submit"
-            disabled={busy || !modelName.trim()}
+            disabled={busy || !modelName.trim() || compute.blocked}
             onClick={() => void submit()}
           >
             开始训练

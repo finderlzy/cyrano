@@ -79,6 +79,22 @@ export async function convertToWav(
   }
 }
 
+/**
+ * 把一个 WAV 压成 FLAC：无损，采样率、声道、位深都不变，体积约减半。
+ * 只用来省上传的流量，计算端收到后会还原成 WAV。
+ */
+export async function convertToFlac(
+  input: string,
+  output: string,
+  tools: MediaTools,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  await runManaged(tools.ffmpeg, ['-nostdin', '-y', '-v', 'error', '-i', input, '-vn', '-c:a', 'flac', output], {
+    env: toolEnv(),
+    signal: options.signal,
+  })
+}
+
 /** 一段视频的基本情况。 */
 export interface VideoInfo {
   /** 秒。 */

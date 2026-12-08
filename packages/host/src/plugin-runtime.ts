@@ -16,6 +16,11 @@ export interface HostEnv {
   /** 运行目录的整体布局，需要路径的插件从这里取。 */
   paths: RuntimePaths
   webDist: string | null
+  /**
+   * 插件把自己的某项设置写进插件配置文件（plugins.json）；值为 null 就删掉那一项。
+   * 宿主装好配置后才有，所以是可选的。
+   */
+  saveSettings?: (plugin: string, key: string, value: string | null) => void
 }
 
 /** 一个插件的完整定义：清单、代码、配置怎么算。 */

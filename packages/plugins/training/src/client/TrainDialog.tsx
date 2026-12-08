@@ -9,7 +9,7 @@ import {
   type Training,
   type TrainingParams,
 } from '@cyrano/shared'
-import { apiGet, apiRequest, type EngineAreaProps } from '@cyrano/client-util'
+import { ComputeHintView, apiGet, apiRequest, useComputeHint, type EngineAreaProps } from '@cyrano/client-util'
 import { messageOf, trainingBlocker } from './view'
 
 const defaults = Object.fromEntries(
@@ -72,6 +72,7 @@ function TrainDialog({
   onClose(): void
   onStarted(): void
 }) {
+  const compute = useComputeHint()
   const [baseModel, setBaseModel] = useState<ModelVersion>('v2Pro')
   const [modelName, setModelName] = useState('')
   const [params, setParams] = useState<TrainingParams>(defaults)
@@ -155,6 +156,7 @@ function TrainDialog({
           </div>
         ) : null}
         <div className="modal-actions">
+          <ComputeHintView hint={compute.hint} />
           <button type="button" className="button" data-testid="training-cancel" onClick={onClose}>
             取消
           </button>
@@ -162,7 +164,7 @@ function TrainDialog({
             type="button"
             className="button button-primary"
             data-testid="training-submit"
-            disabled={busy || !modelName.trim()}
+            disabled={busy || !modelName.trim() || compute.blocked}
             onClick={() => void submit()}
           >
             开始训练

@@ -9,12 +9,25 @@ export interface ComputeEnvironmentStatus {
   reason: string | null
 }
 
+/** 计算端报告的显卡状态，各状态的含义见计算端的 protocol.ts。 */
+export interface ComputeGpuStatus {
+  state: 'checking' | 'none' | 'driver_missing' | 'unusable' | 'ready'
+  /** 额外加进子进程的驱动目录；系统自己找得到、或没找到驱动时为 null。 */
+  driverDir: string | null
+  reason: string | null
+}
+
 export interface ComputeStatus {
-  /** 计算容器的地址。 */
+  /** 计算容器的地址，不含口令。 */
   url: string
-  /** 最近一次能不能连上。 */
+  /** 最近一次能不能连上，且口令没问题。 */
   reachable: boolean
+  /** 口令的情况：none 计算端没设口令，ok 口令对，required 要口令而没给，denied 给了但不对，null 没连上。 */
+  access: 'none' | 'ok' | 'required' | 'denied' | null
+  /** 真能用显卡（gpuStatus.state 为 ready）。 */
   gpu: boolean
+  /** 显卡状态；连不上计算容器时为 null。 */
+  gpuStatus: ComputeGpuStatus | null
   /** 能同时跑几个任务。 */
   concurrency: number
   environments: Record<string, ComputeEnvironmentStatus>
@@ -71,8 +84,11 @@ export interface ComputeRunResult {
 
 /** 一个任务在计算容器那一侧的临时工作目录。用完由计算端删掉。 */
 export interface ComputeWorkspace {
-  /** 把宿主上的文件传进去；template 为真时，计算容器会把里面的占位符换掉。 */
-  upload(path: string, file: string, options?: { template?: boolean }): Promise<void>
+  /**
+   * 把宿主上的文件传进去；template 为真时，计算容器会把里面的占位符换掉。
+   * 大文件分块传，断线能接着传；onProgress 在每块传完后报已传的比例（0 到 1），小文件只在传完时报一次。
+   */
+  upload(path: string, file: string, options?: { template?: boolean; onProgress?: (fraction: number) => void }): Promise<void>
   /** 把一段内容写进去。 */
   write(path: string, content: string | Buffer, options?: { template?: boolean }): Promise<void>
   /** 把宿主上的整个目录传进去。 */
@@ -111,16 +127,46 @@ export interface ComputeServiceRequest {
 export interface ComputeServiceHandle {
   /** 每次启动都不同；变了说明重启过。 */
   id: string
-  /** 经计算端转发的访问地址，后面直接接常驻进程自己的路径。 */
+  /** 经计算端转发的访问地址，后面直接接常驻进程自己的路径。不含口令。 */
   url: string
+  /** 访问这个地址要带的请求头（计算端设了口令时有认证头），直接发请求的地方都要带上；不要写进日志和错误信息。 */
+  headers: Record<string, string>
   /** 给它传一个临时文件（例如参考音频），已经在的不重传；它停下时删掉。返回那一侧的路径。 */
   uploadFile(file: string): Promise<string>
 }
 
+/** 计算端地址的现状，给设置页显示；口令不出现在里面。 */
+export interface ComputeAddress {
+  /** 现在在用的地址，不含口令。 */
+  url: string
+  /** 地址里带了口令。 */
+  hasToken: boolean
+  /** 地址从哪来：saved 设置页保存的，configured 部署时给的，default 本机默认。 */
+  source: 'saved' | 'configured' | 'default'
+}
+
+/** 设置页读写计算端地址的响应：现在的地址，以及最近一次连它的结果。 */
+export interface ComputeAddressInfo extends ComputeAddress {
+  /** 连的结果：ok 连上了，unreachable 连不上，required 要口令而没给，denied 口令不对。 */
+  result: 'ok' | 'unreachable' | 'required' | 'denied'
+  /** 给用户看的一句话。 */
+  message: string
+}
+
 export interface ComputeService {
   status(): ComputeStatus
+  /** 现在用的地址（不含口令）和来源。 */
+  address(): ComputeAddress
+  /** 保存并马上换用这个地址；空串清掉保存的，回到部署时给的或默认的。 */
+  setAddress(raw: string): Promise<ComputeStatus>
   /** 马上问一次计算容器。 */
   refresh(): Promise<ComputeStatus>
+  /**
+   * 等计算端的显卡检查做完（状态不再是 checking），最多等 timeoutMs（默认一分钟）。
+   * 连不上或不在检查时马上返回；超时也返回最近一次的状态，由调用方按它决定。
+   * 起要用显卡的进程前先调它，免得检查中被当成没有显卡。
+   */
+  waitGpuChecked(options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<ComputeStatus>
   /** 这份环境能不能用。读最近一次的结果。 */
   available(environment: string): boolean
   /** 计算容器能同时跑几个任务。 */

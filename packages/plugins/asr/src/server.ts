@@ -15,7 +15,7 @@ import {
   type Language,
 } from '@cyrano/shared'
 import { AppError, pluginAsset } from '@cyrano/server-util'
-import { runCleaningScript } from '@cyrano/server-util/cleaning'
+import { runCleaningScript, uploadAudioDir } from '@cyrano/server-util/cleaning'
 
 const scripts = pluginAsset('asr', 'scripts')
 
@@ -131,7 +131,11 @@ export const plugin = {
           const result = join(tmp, 'texts.json')
           await ctx.compute.withWorkspace(async (ws) => {
             for (const item of batch.items) {
-              await ws.uploadDir(`in/${item.materialId}`, item.input, { exclude: (path) => path.split('/').some((part) => part.startsWith('.')) })
+              await uploadAudioDir(ws, `in/${item.materialId}`, item.input, {
+                signal: batch.signal,
+                log: batch.log,
+                exclude: (path) => path.split('/').some((part) => part.startsWith('.')),
+              })
             }
             await ws.uploadDir('code', scripts, { exclude: (path) => path.includes('__pycache__') })
             const run = await ws.run({

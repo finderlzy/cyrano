@@ -17,17 +17,18 @@ function fakeCompute() {
   const stopped: string[] = []
   let count = 0
   const stub = {
-    status: () => ({ gpu: false, services: {}, reachable: true, url: 'x', environments: {} }),
+    status: () => ({ gpu: false, services: {}, reachable: true, access: 'none', url: 'x', environments: {} }),
     available: () => true,
     cache: async (file: string) => file,
     refresh: async () => stub.status(),
+    waitGpuChecked: async () => stub.status(),
     stopService: async (name: string) => {
       stopped.push(name)
     },
     ensureService: async (request: ComputeServiceRequest) => {
       started.push(request)
       count += 1
-      return { id: `id${count}`, url: 'http://127.0.0.1:1', uploadFile: async () => '' }
+      return { id: `id${count}`, url: 'http://127.0.0.1:1', headers: {}, uploadFile: async () => '' }
     },
   }
   return { stub, started, stopped }
