@@ -156,6 +156,24 @@ describe('显卡状态', () => {
     expect(detection.status().reason).toContain('指定的目录里没有驱动')
   })
 
+  it('只有 /dev/dxg（WSL2）也算有设备，会继续找驱动', async () => {
+    put('/dev/dxg')
+    driver('/usr/lib/wsl/lib')
+    const envs: Array<Record<string, string>> = []
+    const detection = detectGpu(nodeEnvs, {
+      root,
+      ldconfig: async () => '',
+      ldLibraryPath: '',
+      check: async (_python, env) => {
+        envs.push(env)
+        return { ok: true }
+      },
+    })
+    await detection.settled
+    expect(detection.status()).toEqual({ state: 'ready', driverDir: '/usr/lib/wsl/lib', reason: null })
+    expect(envs[0]!.LD_LIBRARY_PATH).toBe('/usr/lib/wsl/lib')
+  })
+
   it('找到驱动后先是 checking，试完是 ready；试的时候用的是带驱动目录的环境变量', async () => {
     put('/dev/nvidia0')
     driver('/usr/local/nvidia/lib64')

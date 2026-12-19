@@ -67,19 +67,23 @@ describe('切片列表 GET /api/datasets/{id}/slices', () => {
     try {
       const { dataset } = await h.reviewing({ material })
       const { items } = await slicesOf(dataset.id, '?size=100')
-      expect(items.map((item: { hints: string[] }) => item.hints)).toEqual([
-        [],
-        ['too_short'],
-        ['too_long'],
-        ['too_quiet'],
-        ['clipping'],
-        ['text_empty'],
-        ['speech_rate'],
+      // 有提示又没剔除的排最前，其余按原来的先后。
+      expect(items.map((item: { index: number; hints: string[] }) => [item.index, item.hints])).toEqual([
+        [2, ['too_short']],
+        [3, ['too_long']],
+        [4, ['too_quiet']],
+        [5, ['clipping']],
+        [6, ['text_empty']],
+        [7, ['speech_rate']],
+        [1, []],
       ])
       const flagged = await slicesOf(dataset.id, '?flagged=true&size=100')
       expect(flagged.total).toBe(6)
       const clean = await slicesOf(dataset.id, '?flagged=false')
       expect(clean.items.map((item: { index: number }) => item.index)).toEqual([1])
+      // 先排序再分页：前两页都是有提示的，正常的那段落到最后一页。
+      expect((await slicesOf(dataset.id, '?page=1&size=2')).items.map((item: { index: number }) => item.index)).toEqual([2, 3])
+      expect((await slicesOf(dataset.id, '?page=4&size=2')).items.map((item: { index: number }) => item.index)).toEqual([1])
     } finally {
       h.fake({ sliceSeconds: 4, asrTexts: undefined })
     }
@@ -206,6 +210,73 @@ describe('批量剔除与恢复 PATCH /api/datasets/{id}/slices', () => {
     } finally {
       h.fake({ stepMs: 0 })
     }
+  })
+})
+
+describe('批量处理质检提示 POST /api/datasets/{id}/slices', () => {
+  it('一键剔除：只剔除有提示又没剔除的切片，返回剔除了几段，可以再恢复', async () => {
+    const material = concatWav([
+      makeTone({ seconds: 4, amplitude: 0.5 }),
+      makeTone({ seconds: 1, amplitude: 0.5 }),
+      makeTone({ seconds: 4, amplitude: 0.5 }),
+    ])
+    h.fake({ sliceSeconds: [4, 1, 4], asrTexts: ['正常的一句话', '短', ''] })
+    try {
+      const { dataset } = await h.reviewing({ material })
+      const reply = await h.send('POST', `/api/datasets/${dataset.id}/slices/exclude-flagged`)
+      expect(reply.status).toBe(200)
+      expect(reply.body).toEqual({ excluded: 2 })
+      const after = await slicesOf(dataset.id, '?size=100')
+      // 剔除的还在，只是标了剔除；正常的切片没动。
+      expect(after.items.map((item: { index: number; excluded: boolean }) => [item.index, item.excluded])).toEqual([
+        [1, false],
+        [2, true],
+        [3, true],
+      ])
+      expect((await h.request(`/api/datasets/${dataset.id}`)).body).toMatchObject({
+        flaggedSliceCount: 0,
+        reRecognizeSliceCount: 0,
+        keptSliceCount: 1,
+      })
+      expect((await h.send('POST', `/api/datasets/${dataset.id}/slices/exclude-flagged`)).body).toEqual({ excluded: 0 })
+    } finally {
+      h.fake({ sliceSeconds: 4, asrTexts: undefined })
+    }
+  })
+
+  it('重新识别：只送文本为空、字数和时长对不上的切片，更新文本；剔除的不送', async () => {
+    h.fake({ asrTexts: ['', '正常的一句话', '字'] })
+    try {
+      const { dataset } = await h.reviewing()
+      const before = (await slicesOf(dataset.id, '?size=100')).items as Array<{ id: number; index: number; hints: string[] }>
+      const targets = before.filter((item) => item.hints.includes('text_empty') || item.hints.includes('speech_rate'))
+      expect(targets.map((item) => item.index)).toEqual([1, 3])
+      // 文件按切片编号排序：第 1 段拿第一个新文本，第 3 段拿第二个。
+      h.fake({ asrTexts: ['补上的第一句', '补上的第三句'] })
+      const reply = await h.send('POST', `/api/datasets/${dataset.id}/slices/re-recognize`)
+      expect(reply.status).toBe(202)
+      expect(reply.body).toMatchObject({ count: 2, taskId: expect.any(Number) })
+      const task = await h.waitTask(reply.body.taskId)
+      expect(task).toMatchObject({ type: 're-recognize', status: 'succeeded', target: { type: 'dataset', id: dataset.id } })
+      const after = (await slicesOf(dataset.id, '?size=100')).items as Array<{ id: number; index: number; text: string }>
+      const textOf = new Map(after.map((item) => [item.index, item.text]))
+      expect(textOf.get(1)).toBe('补上的第一句')
+      expect(textOf.get(3)).toBe('补上的第三句')
+      expect(textOf.get(2)).toBe('正常的一句话')
+      expect((await h.request(`/api/datasets/${dataset.id}`)).body).toMatchObject({
+        flaggedSliceCount: 0,
+        reRecognizeSliceCount: 0,
+      })
+    } finally {
+      h.fake({ asrTexts: undefined })
+    }
+  })
+
+  it('没有可重新识别的切片：409 dataset_nothing_to_recognize', async () => {
+    const { dataset } = await h.reviewing()
+    const reply = await h.send('POST', `/api/datasets/${dataset.id}/slices/re-recognize`)
+    expect(reply.status).toBe(409)
+    expect(reply.body.code).toBe('dataset_nothing_to_recognize')
   })
 })
 

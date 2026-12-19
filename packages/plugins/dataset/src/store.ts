@@ -17,12 +17,13 @@ import {
   type Material,
   type Paginated,
   type Slice,
+  type SliceHint,
   type StagedDeletion,
   type TableHandle,
   type TaskStatus,
 } from '@cyrano/shared'
 import { AppError } from '@cyrano/server-util'
-import { sliceHints } from './quality'
+import { needsRecognition, sliceHints } from './quality'
 import { INITIAL_VERSION, bumpForAdd, bumpForRemove, bumpForReplace } from './version'
 import { readWavStats } from './wav'
 
@@ -188,6 +189,7 @@ export class DatasetStore {
     const materialRows = materials.find({ dataset_id: row.id })
     const sliceRows = slices.find({ dataset_id: row.id })
     const kept = sliceRows.filter((slice) => slice.excluded === 0)
+    const keptHints = kept.map((slice) => this.hintsOf(slice))
     return {
       id: row.id,
       characterId: row.character_id,
@@ -200,6 +202,8 @@ export class DatasetStore {
       pendingMaterialCount: materialRows.filter((material) => material.cleaned === 0 && material.imported === 0).length,
       sliceCount: sliceRows.length,
       keptSliceCount: kept.length,
+      flaggedSliceCount: keptHints.filter((hints) => hints.length > 0).length,
+      reRecognizeSliceCount: keptHints.filter(needsRecognition).length,
       unreviewedCount: kept.filter((slice) => slice.reviewed === 0).length,
       totalDuration: Number(kept.reduce((sum, slice) => sum + slice.duration, 0).toFixed(3)),
       createdAt: row.created_at,
@@ -487,6 +491,10 @@ export class DatasetStore {
 
   // ---- 切片 ----
 
+  private hintsOf(row: SliceRow): SliceHint[] {
+    return sliceHints({ duration: row.duration, text: row.text, peak: row.peak, rms: row.rms, clipped: row.clipped })
+  }
+
   private sliceView(row: SliceRow): Slice {
     return {
       id: row.id,
@@ -497,7 +505,7 @@ export class DatasetStore {
       text: row.text,
       excluded: row.excluded === 1,
       reviewed: row.reviewed === 1,
-      hints: sliceHints({ duration: row.duration, text: row.text, peak: row.peak, rms: row.rms, clipped: row.clipped }),
+      hints: this.hintsOf(row),
     }
   }
 
@@ -507,8 +515,36 @@ export class DatasetStore {
     if (query.excluded !== undefined) items = items.filter((item) => item.excluded === query.excluded)
     if (query.flagged !== undefined) items = items.filter((item) => item.hints.length > 0 === query.flagged)
     if (query.reviewed !== undefined) items = items.filter((item) => item.reviewed === query.reviewed)
+    // 有问题又没剔除的排最前，其余保持原来的先后；分页在排好之后切。
+    const rank = (item: Slice) => (item.hints.length > 0 && !item.excluded ? 0 : 1)
+    items = items.sort((a, b) => rank(a) - rank(b) || a.index - b.index)
     const start = (query.page - 1) * query.size
     return { items: items.slice(start, start + query.size), page: query.page, size: query.size, total: items.length }
+  }
+
+  /** 没剔除又有质检提示的切片，按原来的先后。 */
+  flaggedSlices(datasetId: number): Slice[] {
+    this.require(datasetId)
+    return this.options.slices
+      .find({ dataset_id: datasetId, excluded: 0 }, { orderBy: 'idx' })
+      .map((row) => this.sliceView(row))
+      .filter((slice) => slice.hints.length > 0)
+  }
+
+  /** 没剔除、提示里有 text_empty 或 speech_rate 的切片，按原来的先后。 */
+  recognizableSlices(datasetId: number): Slice[] {
+    this.require(datasetId)
+    return this.options.slices
+      .find({ dataset_id: datasetId, excluded: 0 }, { orderBy: 'idx' })
+      .map((row) => this.sliceView(row))
+      .filter((slice) => needsRecognition(slice.hints))
+  }
+
+  /** 一键剔除有质检提示又没剔除的切片，返回剔除了几段。 */
+  excludeFlagged(datasetId: number): number {
+    const ids = this.flaggedSlices(datasetId).map((slice) => slice.id)
+    if (ids.length) this.setExcluded(ids, true)
+    return ids.length
   }
 
   findSlice(id: number): (Slice & { path: string }) | undefined {

@@ -62,6 +62,8 @@ async function openRvc(page: Page) {
   await selectCharacter(page, '一色')
   await openStep(page, 'model')
   await expect(page.getByTestId('rvc-block')).toBeVisible()
+  await expect(page.getByTestId('trial-loading')).toHaveCount(0)
+  if (await page.getByTestId('rvc-trial-change').count()) await page.getByTestId('rvc-trial-change').click()
 }
 
 /** 展开试变声区里的“音高设置”。 */
@@ -263,7 +265,7 @@ test('试变声：选模型和音高算法，上传录音，取回时长相同�
   await expect(page.getByTestId('rvc-inference-model')).toHaveValue(String(trained.id))
   await openPitch(page)
   await expect(page.getByTestId('rvc-inference-pitch')).toHaveValue('rmvpe')
-  await expect(page.getByTestId('rvc-inference-submit')).toBeDisabled()
+  await expect(page.getByTestId('rvc-inference-submit')).toBeEnabled()
   await page.getByTestId('rvc-inference-file').setInputFiles(fixtures.input)
   await expect(page.getByTestId('rvc-inference-file-name')).toHaveText('要变声的录音.wav')
   await page.getByTestId('rvc-inference-submit').click()

@@ -266,11 +266,26 @@ export class GsvModelStore {
     }
   }
 
+  /**
+   * 新的参考音频叫什么：备注为空时自动叫“参考 N”。
+   * N 取这个角色现有“参考 数字”里最大的加一；别的备注不参与计数。
+   */
+  private nextReferenceNote(characterId: number): string {
+    let max = 0
+    for (const row of this.options.references.find({ character_id: characterId })) {
+      const match = /^参考\s*(\d+)$/.exec(row.note.trim())
+      if (match) max = Math.max(max, Number(match[1]))
+    }
+    return `参考 ${max + 1}`
+  }
+
   async addReference(characterId: number, input: AddReferenceInput): Promise<Reference> {
     const character = this.requireCharacter(characterId)
     const language = input.language ?? character.language
     if (!isLanguage(language)) throw invalidLanguage()
     GsvModelStore.checkReferenceText(input.text)
+    // 备注只在登记时自动补：没写或只有空白都算没备注，改备注时不再自动补。
+    const note = input.note?.trim() || this.nextReferenceNote(characterId)
 
     let duration: number
     try {
@@ -300,7 +315,7 @@ export class GsvModelStore {
         text: input.text,
         language,
         duration,
-        note: input.note ?? '',
+        note,
         source: input.sliceId === undefined ? 'upload' : 'slice',
         slice_id: input.sliceId ?? null,
         path: relative,

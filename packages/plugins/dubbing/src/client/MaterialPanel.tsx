@@ -1,11 +1,10 @@
-// 左栏：材料在上，工程统计在下。
-// 材料随工程不同：视频是播放器，音频是波形，文稿是原文；播放时跟着走，文稿高亮正在念的那句。
+// 编辑页左上角的材料区：视频是播放器，音频是波形，文稿是原文。
+// 播放时跟着走，文稿高亮正在念的那句；工程统计已经并进上方的进度栏，这里不再重复。
 // 播放的是原视频（静音）加服务端从同一时间点混好的原音轨和配音；拖动或跳转后配音跟着重新对位。
 import { useEffect, useRef, useState } from 'react'
-import { VoiceMark } from '@cyrano/client-util'
-import type { DubbingDetail, DubbingLine, VoiceCategory } from '@cyrano/shared'
+import type { DubbingDetail, DubbingLine } from '@cyrano/shared'
 import { ApiError } from '@cyrano/client-util'
-import { lineAt, lineCounts, voiceMarkKind } from './page-view'
+import { lineAt } from './page-view'
 import { Icon } from './icons'
 import { clockTime, messageOf } from './view'
 
@@ -157,10 +156,6 @@ export function MaterialPanel({
   useEffect(() => onPlaying(current), [current])
   useEffect(() => () => onPlaying(null), [])
 
-  const counts = lineCounts(lines)
-  const overlap = dubbing.overlapCount
-  const categories: VoiceCategory[] = ['convert', 'tts', 'silent']
-
   return (
     <div className="dub-left">
       <div className="dub-material" data-testid="dubbing-material">
@@ -227,61 +222,6 @@ export function MaterialPanel({
             {player.error}
           </div>
         ) : null}
-      </div>
-
-      <div className="dub-stats" data-testid="dubbing-stats">
-        <div className="dub-stats-title">工程统计</div>
-        {dubbing.material === 'script' ? (
-          <div className="dub-stat">
-            <span>字数</span>
-            <b data-testid="stat-chars">{dubbing.stats.charCount} 字</b>
-          </div>
-        ) : null}
-        <div className="dub-stat">
-          <span>台词</span>
-          <b data-testid="stat-lines">{dubbing.stats.lineCount} 句</b>
-        </div>
-        <div className="dub-stat">
-          <span>{dubbing.material === 'script' ? '预计总时长' : '总时长'}</span>
-          <b data-testid="stat-duration">{clockTime(dubbing.stats.duration)}</b>
-        </div>
-        <hr />
-        <div className="dub-stat">
-          <span>已生成</span>
-          <b data-testid="stat-ready">{counts.ready}</b>
-        </div>
-        <div className="dub-stat">
-          <span>需重做</span>
-          <b data-testid="stat-redo">{counts.redo}</b>
-        </div>
-        <div className="dub-stat">
-          <span>出错</span>
-          <b data-testid="stat-failed" className={counts.failed ? 'dub-bad' : undefined}>
-            {counts.failed}
-          </b>
-        </div>
-        <div className="dub-stat">
-          <span>未生成</span>
-          <b data-testid="stat-pending">{counts.pending}</b>
-        </div>
-        <hr />
-        {categories
-          .filter((category) => dubbing.stats.voices[category] > 0 || dubbing.voiceCategories.some((item) => item.category === category))
-          .map((category) => (
-            <div className="dub-stat" key={category}>
-              <span>
-                <VoiceMark kind={voiceMarkKind(category)} />
-              </span>
-              <b data-testid={`stat-voice-${category}`}>{dubbing.stats.voices[category]}</b>
-            </div>
-          ))}
-        <hr />
-        <div className="dub-stat">
-          <span>重叠句</span>
-          <b data-testid="stat-overlap" className={overlap ? 'dub-bad' : undefined}>
-            {overlap ? `${overlap} 句` : '无'}
-          </b>
-        </div>
       </div>
     </div>
   )

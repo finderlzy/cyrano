@@ -27,6 +27,10 @@ export interface Dataset {
   sliceCount: number
   /** 没剔除的切片。 */
   keptSliceCount: number
+  /** 没剔除又有质检提示的切片；列表里这些排在最前面。 */
+  flaggedSliceCount: number
+  /** 没剔除、提示里有 text_empty 或 speech_rate 的切片；这些可以重新识别。 */
+  reRecognizeSliceCount: number
   /** 没剔除又没校对的切片；为 0 且没剔除的切片不为 0，才能训练。 */
   unreviewedCount: number
   /** 没剔除的切片的总时长，秒。 */

@@ -15,6 +15,8 @@ import {
   taskOverallPercent,
   taskErrorText,
   sortTasksForPopover,
+  unseenFailedIds,
+  markFailedSeen,
   readIdParam,
 } from '@cyrano/client-util'
 
@@ -289,6 +291,16 @@ describe('任务入口和浮层用的显示规则', () => {
   it('浮层里先放运行中的，再排队的（按排队先后），再出错的，其余在后，其余各类按新到旧', () => {
     const list = [task(1, 'succeeded'), task(2, 'failed'), task(3, 'queued'), task(4, 'running'), task(5, 'queued'), task(6, 'failed')]
     expect(sortTasksForPopover(list).map((item) => item.id)).toEqual([4, 3, 5, 6, 2, 1])
+  })
+
+  it('失败任务看过就不再标红，新的失败才再提醒', () => {
+    const list = [task(1, 'failed'), task(2, 'succeeded'), task(3, 'failed')]
+    const seen = new Set([1])
+    expect(unseenFailedIds(list, seen)).toEqual([3])
+    expect(unseenFailedIds(list, new Set([1, 3]))).toEqual([])
+    expect(markFailedSeen(seen, list)).toEqual(new Set([1, 3]))
+    const settled = new Set([1, 3])
+    expect(markFailedSeen(settled, list)).toBe(settled)
   })
 
   it('从地址的查询串里取编号，不合法为 null', () => {

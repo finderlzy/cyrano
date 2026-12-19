@@ -10,16 +10,14 @@ import {
   apiGet,
   apiRequest,
   type CharacterSlots,
-  type ListenRequest,
   type StepBlockProps,
 } from '@cyrano/client-util'
 import { gsvModelReport, messageOf, modelDetail } from './view'
 
-export function GsvBlock({ slots, character, revision, changed, report }: StepBlockProps & { slots: CharacterSlots }) {
+export function GsvBlock({ slots, character, revision, changed, report, goTo, requestListen, listenRequest }: StepBlockProps & { slots: CharacterSlots }) {
   const [models, setModels] = useState<VoiceModel[] | null>(null)
   const [currentVersion, setCurrentVersion] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
-  const [listen, setListen] = useState<ListenRequest | null>(null)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
   useEffect(() => {
@@ -71,7 +69,7 @@ export function GsvBlock({ slots, character, revision, changed, report }: StepBl
     changed()
   }
 
-  const area = { character, revision, changed, listen }
+  const area = { character, revision, changed, goTo, requestListen, listenRequest, listen: listenRequest('gsv') }
 
   return (
     <section className="card engine-card" data-testid="gsv-block">
@@ -80,7 +78,7 @@ export function GsvBlock({ slots, character, revision, changed, report }: StepBl
           <h4>
             GSV <VoiceMark kind="tts" />
           </h4>
-          <div className="muted small">TTS：给一句文字，用这个角色的声音念出来</div>
+          <div className="muted small">打字就能说话</div>
         </div>
         <div className="row-wrap">
           <EngineSlot slots={slots} slot="model.gsv.actions" {...area} />
@@ -110,10 +108,8 @@ export function GsvBlock({ slots, character, revision, changed, report }: StepBl
         onRename={(id, name) => send(`/api/gsv/models/${id}`, 'PATCH', { name })}
         onDelete={(id) => send(`/api/gsv/models/${id}`, 'DELETE')}
         onSetDefault={(id, value) => send(`/api/gsv/models/${id}`, 'PATCH', { isDefault: value })}
-        onListen={(modelId) => setListen((old) => ({ modelId, nonce: (old?.nonce ?? 0) + 1 }))}
+        onListen={(modelId) => requestListen('gsv', modelId)}
       />
-      <EngineSlot slots={slots} slot="model.gsv.trial" {...area} />
-
       {importing ? (
         <ImportDialog
           prefix="gsv"

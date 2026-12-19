@@ -10,16 +10,14 @@ import {
   apiGet,
   apiRequest,
   type CharacterSlots,
-  type ListenRequest,
   type StepBlockProps,
 } from '@cyrano/client-util'
 import { messageOf, rvcModelDetail, rvcModelReport } from './view'
 
-export function RvcBlock({ slots, character, revision, changed, report }: StepBlockProps & { slots: CharacterSlots }) {
+export function RvcBlock({ slots, character, revision, changed, report, goTo, requestListen, listenRequest }: StepBlockProps & { slots: CharacterSlots }) {
   const [models, setModels] = useState<RvcModel[] | null>(null)
   const [currentVersion, setCurrentVersion] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
-  const [listen, setListen] = useState<ListenRequest | null>(null)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
   useEffect(() => {
@@ -69,7 +67,7 @@ export function RvcBlock({ slots, character, revision, changed, report }: StepBl
     changed()
   }
 
-  const area = { character, revision, changed, listen }
+  const area = { character, revision, changed, goTo, requestListen, listenRequest, listen: listenRequest('rvc') }
 
   return (
     <section className="card engine-card" data-testid="rvc-block">
@@ -78,7 +76,7 @@ export function RvcBlock({ slots, character, revision, changed, report }: StepBl
           <h4>
             RVC <VoiceMark kind="conversion" />
           </h4>
-          <div className="muted small">变声：把录音变成这个角色的声音</div>
+          <div className="muted small">把你的声音变成它</div>
         </div>
         <div className="row-wrap">
           <EngineSlot slots={slots} slot="model.rvc.actions" {...area} />
@@ -108,10 +106,8 @@ export function RvcBlock({ slots, character, revision, changed, report }: StepBl
         onRename={(id, name) => send(`/api/rvc/models/${id}`, 'PATCH', { name })}
         onDelete={(id) => send(`/api/rvc/models/${id}`, 'DELETE')}
         onSetDefault={(id, value) => send(`/api/rvc/models/${id}`, 'PATCH', { isDefault: value })}
-        onListen={(modelId) => setListen((old) => ({ modelId, nonce: (old?.nonce ?? 0) + 1 }))}
+        onListen={(modelId) => requestListen('rvc', modelId)}
       />
-      <EngineSlot slots={slots} slot="model.rvc.trial" {...area} />
-
       {importing ? (
         <ImportDialog
           prefix="rvc"

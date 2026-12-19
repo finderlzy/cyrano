@@ -1,8 +1,8 @@
-// 按切片校对：逐段试听、改识别文本、剔除或恢复（只打标记）；可以勾选一批一起剔除。
-// 已校对且没剔除的切片可以登记为参考音频。
+// 按切片校对：逐段试听、改识别文本（离开输入框自动保存）、剔除或恢复（只打标记）；可以勾选一批一起剔除。
+// 标题右边是这一步唯一的主按钮“确认校对完成”。登记参考音频挪到参考音频那一步，这里不管。
 import { useEffect, useState } from 'react'
 import type { Dataset, Paginated, Slice } from '@cyrano/shared'
-import { apiGet, apiPatch, apiRequest } from '@cyrano/client-util'
+import { apiGet, apiPatch, apiRequest, useTask } from '@cyrano/client-util'
 import { formatDuration, hintLabels, messageOf } from './view'
 
 type Filter = 'all' | 'kept' | 'excluded' | 'flagged' | 'unreviewed'
@@ -15,14 +15,19 @@ const filterQuery: Record<Filter, string> = {
 }
 const PAGE_SIZE = 20
 
-export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () => void }) {
+export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: boolean; onChange(): void }) {
   const [page, setPage] = useState(1)
   const [filter, setFilter] = useState<Filter>('all')
   const [data, setData] = useState<Paginated<Slice> | null>(null)
   const [checked, setChecked] = useState<number[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [acting, setActing] = useState(false)
+  const [recognizeTaskId, setRecognizeTaskId] = useState<number | null>(null)
+  const recognizeTask = useTask(recognizeTaskId)
   const editable = dataset.status === 'idle'
+  const recognizing = recognizeTaskId !== null
 
   const load = async () => {
     setData(await apiGet<Paginated<Slice>>(`/api/datasets/${dataset.id}/slices?page=${page}&size=${PAGE_SIZE}${filterQuery[filter]}`))
@@ -30,6 +35,20 @@ export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () =
   useEffect(() => {
     void load().catch((reason) => setError(messageOf(reason)))
   }, [dataset.id, dataset.status, dataset.version, dataset.sliceCount, dataset.unreviewedCount, page, filter])
+
+  // 重新识别结束后刷新列表和数据集：文本和质检提示都变了。
+  useEffect(() => {
+    if (!recognizeTask) return
+    if (recognizeTask.status === 'succeeded') {
+      setRecognizeTaskId(null)
+      setNotice('重新识别完成')
+      void load()
+      onChange()
+    } else if (recognizeTask.status === 'failed' || recognizeTask.status === 'cancelled') {
+      setRecognizeTaskId(null)
+      setError(recognizeTask.error?.message ?? '重新识别没有完成')
+    }
+  }, [recognizeTask?.status])
 
   const run = async (work: () => Promise<unknown>, after?: string) => {
     setError(null)
@@ -44,17 +63,65 @@ export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () =
     }
   }
 
+  // 改文本离开输入框就存；失败写在这一行里。
+  const saveText = async (id: number, text: string) => {
+    await apiPatch(`/api/slices/${id}`, { text })
+    await load()
+    onChange()
+  }
+
   const batch = (excluded: boolean) =>
     run(async () => {
       await apiPatch(`/api/datasets/${dataset.id}/slices`, { ids: checked, excluded })
       setChecked([])
     })
 
+  const excludeFlagged = async () => {
+    setActing(true)
+    await run(async () => {
+      const result = await apiRequest<{ excluded: number }>(`/api/datasets/${dataset.id}/slices/exclude-flagged`, { method: 'POST' })
+      setNotice(result.excluded ? `已剔除 ${result.excluded} 段` : '没有要剔除的切片')
+    })
+    setActing(false)
+  }
+
+  const recognize = async () => {
+    setActing(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const reply = await apiRequest<{ taskId: number; count: number }>(`/api/datasets/${dataset.id}/slices/re-recognize`, {
+        method: 'POST',
+      })
+      setRecognizeTaskId(reply.taskId)
+      setNotice(`正在重新识别 ${reply.count} 段…`)
+    } catch (reason) {
+      setError(messageOf(reason))
+    } finally {
+      setActing(false)
+    }
+  }
+
+  // 确认校对完成：没校对的切片都算校对过，之后 TTS 就能训练。
+  const reviewComplete = async () => {
+    setReviewError(null)
+    setActing(true)
+    try {
+      await apiRequest(`/api/datasets/${dataset.id}/review/complete`, { method: 'POST' })
+      await load()
+      onChange()
+    } catch (reason) {
+      setReviewError(messageOf(reason))
+    } finally {
+      setActing(false)
+    }
+  }
+
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1
 
   return (
     <div className="stack" data-testid="slices">
-      <div className="between">
+      <div className="between char-slices-head">
         <h4>校对切片</h4>
         <div className="row-wrap">
           <select
@@ -72,30 +139,72 @@ export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () =
             <option value="flagged">有质检提示</option>
             <option value="unreviewed">没校对</option>
           </select>
-          {editable ? (
+          {editable && checked.length ? (
             <>
-              <button type="button" className="button" data-testid="slices-exclude-selected" disabled={!checked.length} onClick={() => void batch(true)}>
+              <button type="button" className="button" data-testid="slices-exclude-selected" onClick={() => void batch(true)}>
                 剔除选中
               </button>
-              <button type="button" className="button" data-testid="slices-restore-selected" disabled={!checked.length} onClick={() => void batch(false)}>
+              <button type="button" className="button" data-testid="slices-restore-selected" onClick={() => void batch(false)}>
                 恢复选中
               </button>
             </>
           ) : null}
+          {dataset.unreviewedCount > 0 ? (
+            <button
+              type="button"
+              className="button button-primary"
+              data-testid="review-complete"
+              disabled={busy || acting || recognizing}
+              onClick={() => void reviewComplete()}
+            >
+              确认校对完成
+            </button>
+          ) : null}
         </div>
       </div>
-      <p className="muted small">
-        逐段试听，改正识别文本；其他角色的语音、杂音、读不清的段落剔除掉（只打标记，可以恢复）。
-        全部看完后点“确认校对完成”，没校对的切片就都算校对过。已校对的切片可以把合适的（3 到 10 秒）登记为这个角色的参考音频。
-      </p>
+      <p className="muted small">逐段试听，改文本或剔除；全部看完后点“确认校对完成”。</p>
       {error ? (
         <div className="notice notice-error" data-testid="slices-error">
           {error}
         </div>
       ) : null}
+      {reviewError ? (
+        <div className="notice notice-error" data-testid="review-error">
+          {reviewError}
+        </div>
+      ) : null}
       {notice ? (
         <div className="notice notice-ok" data-testid="slices-notice">
           {notice}
+        </div>
+      ) : null}
+      {dataset.flaggedSliceCount > 0 ? (
+        <div className="notice notice-warn" data-testid="slices-flagged">
+          <div className="between">
+            <span>有 {dataset.flaggedSliceCount} 段可能有问题，已排在最前面</span>
+            <div className="row-wrap">
+              {dataset.reRecognizeSliceCount > 0 ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-testid="slices-re-recognize"
+                  disabled={!editable || acting || recognizing}
+                  onClick={() => void recognize()}
+                >
+                  重新识别 {dataset.reRecognizeSliceCount} 段
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="button"
+                data-testid="slices-exclude-flagged"
+                disabled={!editable || acting || recognizing}
+                onClick={() => void excludeFlagged()}
+              >
+                全部剔除
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
       <div className="table-scroll">
@@ -117,17 +226,8 @@ export function Slices({ dataset, onChange }: { dataset: Dataset; onChange: () =
                 editable={editable}
                 checked={checked.includes(slice.id)}
                 onCheck={(value) => setChecked((old) => (value ? [...old, slice.id] : old.filter((id) => id !== slice.id)))}
-                onPatch={(patch) => run(() => apiPatch(`/api/slices/${slice.id}`, patch))}
-                onReference={() =>
-                  run(
-                    () =>
-                      apiRequest('/api/gsv/references', {
-                        method: 'POST',
-                        body: JSON.stringify({ characterId: dataset.characterId, sliceId: slice.id }),
-                      }),
-                    `第 ${slice.index} 段已登记为参考音频`,
-                  )
-                }
+                onExclude={(excluded) => run(() => apiPatch(`/api/slices/${slice.id}`, { excluded }))}
+                onSaveText={saveText}
               />
             ))}
           </tbody>
@@ -156,19 +256,39 @@ function SliceRow({
   editable,
   checked,
   onCheck,
-  onPatch,
-  onReference,
+  onExclude,
+  onSaveText,
 }: {
   slice: Slice
   editable: boolean
   checked: boolean
   onCheck(value: boolean): void
-  onPatch(patch: { text?: string; excluded?: boolean }): void
-  onReference(): void
+  onExclude(excluded: boolean): void
+  onSaveText(id: number, text: string): Promise<void>
 }) {
   const [text, setText] = useState(slice.text)
-  useEffect(() => setText(slice.text), [slice.text])
-  const changed = text.trim() !== slice.text
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setText(slice.text)
+    setError(null)
+  }, [slice.text])
+
+  const save = async () => {
+    if (!editable || saving) return
+    const value = text.trim()
+    if (value === slice.text) return
+    setSaving(true)
+    setError(null)
+    try {
+      await onSaveText(slice.id, value)
+    } catch (reason) {
+      setError(messageOf(reason))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <tr data-testid={`slice-row-${slice.id}`} className={slice.excluded ? 'muted' : undefined}>
       {editable ? (
@@ -188,22 +308,18 @@ function SliceRow({
             data-testid={`slice-text-${slice.id}`}
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onBlur={() => void save()}
           />
         ) : (
           <span data-testid={`slice-text-${slice.id}`}>{slice.text}</span>
         )}
         <div className="row-wrap">
           <audio className="slice-audio" controls preload="none" src={`/api/slices/${slice.id}/audio`} data-testid={`slice-audio-${slice.id}`} />
-          {editable ? (
-            <button
-              type="button"
-              className="button button-quiet"
-              data-testid={`slice-save-${slice.id}`}
-              disabled={!changed}
-              onClick={() => onPatch({ text })}
-            >
-              保存
-            </button>
+          {saving ? <span className="muted small">保存中…</span> : null}
+          {error ? (
+            <span className="char-row-error small" data-testid={`slice-save-error-${slice.id}`}>
+              {error}
+            </span>
           ) : null}
         </div>
       </td>
@@ -223,18 +339,8 @@ function SliceRow({
       </td>
       <td className="slice-actions">
         {editable ? (
-          <button
-            type="button"
-            className="button button-quiet"
-            data-testid={`slice-exclude-${slice.id}`}
-            onClick={() => onPatch({ excluded: !slice.excluded })}
-          >
+          <button type="button" className="button button-quiet" data-testid={`slice-exclude-${slice.id}`} onClick={() => onExclude(!slice.excluded)}>
             {slice.excluded ? '恢复' : '剔除'}
-          </button>
-        ) : null}
-        {slice.reviewed && !slice.excluded ? (
-          <button type="button" className="button button-quiet" data-testid={`slice-reference-${slice.id}`} onClick={onReference}>
-            登记为参考音频
           </button>
         ) : null}
       </td>

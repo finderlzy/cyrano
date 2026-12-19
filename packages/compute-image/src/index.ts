@@ -186,16 +186,30 @@ export interface GpuSetup {
  */
 export function gpuSetup(fs: GpuFs = realGpuFs): GpuSetup {
   const setup: GpuSetup = { devices: [], mounts: [] }
-  if (!fs.exists('/dev/nvidiactl')) return setup
+  // WSL2 不建 /dev/nvidiactl，显卡以 /dev/dxg 暴露，驱动库整个在 /usr/lib/wsl/lib。
+  // 只认 /dev/nvidiactl 会让 WSL2 起出没有显卡的容器，计算端悄悄退回 CPU。
+  if (!fs.exists('/dev/nvidiactl')) {
+    if (!fs.exists('/dev/dxg')) return setup
+    setup.devices.push('/dev/dxg')
+    setup.mounts.push({ host: '/usr/lib/wsl/lib', container: '/usr/lib/wsl/lib' })
+    return setup
+  }
   for (const device of ['/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/nvidia-uvm-tools']) {
     if (fs.exists(device)) setup.devices.push(device)
   }
   if (fs.exists('/usr/bin/nvidia-smi')) setup.mounts.push({ host: '/usr/bin/nvidia-smi', container: '/usr/bin/nvidia-smi' })
-  const lib = '/usr/lib/x86_64-linux-gnu'
-  const files = fs.list(lib)
-  for (const name of ['libcuda.so', 'libnvidia-ml.so', 'libnvidia-ptxjitcompiler.so', 'libnvidia-nvvm.so', 'libnvidia-gpucomp.so']) {
-    const real = files.find((file) => file.startsWith(`${name}.`) && /\.\d+\.\d+\.\d+$/.test(file))
-    if (real) setup.mounts.push({ host: `${lib}/${real}`, container: `${lib}/${name}.1` })
+  // 宿主驱动库的目录因发行版而异：Ubuntu 在 x86_64-linux-gnu，Fedora 在 lib64，Arch 直接在 /usr/lib。
+  // 取第一个有带完整版本号的 libcuda 或 libnvidia-ml 的目录；容器里一律挂到 Ubuntu 的路径。
+  const isReal = (file: string, name: string) => file.startsWith(`${name}.`) && /\.\d+\.\d+\.\d+$/.test(file)
+  const target = '/usr/lib/x86_64-linux-gnu'
+  for (const lib of [target, '/usr/lib64', '/usr/lib']) {
+    const files = fs.list(lib)
+    if (!files.some((file) => isReal(file, 'libcuda.so') || isReal(file, 'libnvidia-ml.so'))) continue
+    for (const name of ['libcuda.so', 'libnvidia-ml.so', 'libnvidia-ptxjitcompiler.so', 'libnvidia-nvvm.so', 'libnvidia-gpucomp.so']) {
+      const real = files.find((file) => isReal(file, name))
+      if (real) setup.mounts.push({ host: `${lib}/${real}`, container: `${target}/${name}.1` })
+    }
+    break
   }
   return setup
 }

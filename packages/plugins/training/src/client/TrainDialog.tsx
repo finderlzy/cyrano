@@ -1,5 +1,5 @@
 // 训练新模型：表头旁的按钮，点开选底模、起名字、调参数后开始训练。
-// 要等清洗校对完成才能训练，按钮灰着并写明原因；训练开始后在模型表里作为一行显示进度。
+// 要等清洗校对完成才能训练：按钮照样能点，点了在卡片里写明缺什么，并给一个去校对的入口。
 import { useEffect, useRef, useState } from 'react'
 import {
   modelVersions,
@@ -16,9 +16,11 @@ const defaults = Object.fromEntries(
   Object.entries(trainingParamSpecs).map(([key, spec]) => [key, spec.default]),
 ) as unknown as TrainingParams
 
-export function TrainButton({ character, revision, changed }: EngineAreaProps) {
+export function TrainButton({ character, revision, changed, goTo }: EngineAreaProps) {
   const [dataset, setDataset] = useState<Dataset | null>(null)
   const [open, setOpen] = useState(false)
+  const [showBlocker, setShowBlocker] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -27,25 +29,43 @@ export function TrainButton({ character, revision, changed }: EngineAreaProps) {
     }
   }, [])
   useEffect(() => {
+    setLoaded(false)
     apiGet<Dataset>(`/api/datasets?characterId=${character.id}`)
       .then((value) => alive.current && setDataset(value))
       .catch(() => alive.current && setDataset(null))
+      .finally(() => alive.current && setLoaded(true))
   }, [character.id, revision])
 
   const blocker = trainingBlocker(dataset)
 
   return (
     <>
-      <button
-        type="button"
-        className="button button-primary"
-        data-testid="train-gsv-open"
-        disabled={blocker !== null}
-        title={blocker ?? undefined}
-        onClick={() => setOpen(true)}
-      >
-        训练新模型
-      </button>
+      <div className="char-train-stack">
+        <button
+          type="button"
+          className="button button-primary"
+          data-testid="train-gsv-open"
+          disabled={!loaded}
+          onClick={() => {
+            if (blocker) {
+              setShowBlocker(true)
+              return
+            }
+            setShowBlocker(false)
+            setOpen(true)
+          }}
+        >
+          训练
+        </button>
+        {showBlocker && blocker ? (
+          <div className="char-train-need" data-testid="train-gsv-blocker">
+            <span>{blocker}</span>
+            <button type="button" className="button" data-testid="train-gsv-go-clean" onClick={() => goTo('clean')}>
+              去校对
+            </button>
+          </div>
+        ) : null}
+      </div>
       {open && dataset ? (
         <TrainDialog
           characterId={character.id}
@@ -73,7 +93,8 @@ function TrainDialog({
   onStarted(): void
 }) {
   const compute = useComputeHint()
-  const [baseModel, setBaseModel] = useState<ModelVersion>('v2Pro')
+  // 默认用 v2ProPlus；底模仍然按需下载，选了别的版本也可以。
+  const [baseModel, setBaseModel] = useState<ModelVersion>('v2ProPlus')
   const [modelName, setModelName] = useState('')
   const [params, setParams] = useState<TrainingParams>(defaults)
   const [busy, setBusy] = useState(false)

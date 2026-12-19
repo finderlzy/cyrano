@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { EnvironmentStatus } from '@cyrano/shared'
 import { ApiError, apiGet, apiRequest } from '@cyrano/client-util'
 import { AddressForm } from './AddressForm'
-import { availabilityText, connectionLabel, gpuNotice, stateLabel } from './view'
+import { availabilityText, gpuNotice, stateLabel } from './view'
 
 const POLL_MS = 3000
 
@@ -117,35 +117,13 @@ export function EnvironmentBlock() {
           {gpuNotice(status.gpu) ? <GpuNotice gpu={status.gpu} /> : null}
 
           <div className="box">
-            <div className="lrow" data-testid="env-step-compute" data-status={connection?.status ?? 'pending'}>
-              <div className="grow">
-                计算端地址
-                <div className="muted small">Cyrano 通过这个地址连接做计算的计算端</div>
-              </div>
-              <span className="mono" data-testid="env-url">
-                {status.computeUrl ?? '计算端插件没有开着'}
-              </span>
-              {connection ? (
-                <span
-                  className={
-                    connection.status === 'done'
-                      ? 'status status-ok'
-                      : connection.status === 'failed'
-                        ? 'status status-danger'
-                        : connection.status === 'running'
-                          ? 'status status-warn'
-                          : 'status'
-                  }
-                  data-testid="env-step-compute-status"
-                >
-                  {connectionLabel(connection.status)}
-                </span>
-              ) : null}
-              <button type="button" className="button" data-testid="env-check" disabled={busy} onClick={() => void recheck()}>
-                重新检测
-              </button>
-            </div>
-            <AddressForm onSaved={() => void load().catch(() => undefined)} />
+            <AddressForm
+              url={status.computeUrl}
+              connection={connection}
+              checking={busy}
+              onRecheck={() => void recheck()}
+              onSaved={() => void load().catch(() => undefined)}
+            />
             {connection?.error ? (
               <div className="notice notice-error lrow-note" data-testid="env-step-compute-error">
                 {connection.error.message}

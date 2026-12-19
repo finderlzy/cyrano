@@ -113,6 +113,9 @@ test('空状态：写明这里会放什么；新建配音先问手里有什么�
   const list = (await api('GET', '/api/dubbings')).body as Array<{ id: number; title: string; material: string }>
   projectId = list[0]!.id
   expect(list[0]).toMatchObject({ title: '第一集配音', material: 'video-subtitle' })
+  // 编辑页不显示工程列表；回到列表页看卡片。
+  await page.getByTestId('dubbing-back').click()
+  await expect(page).toHaveURL(/\/dubbings$/)
   await expect(page.getByTestId(`dubbing-item-icon-${projectId}`)).toHaveAttribute('data-icon', 'video')
 })
 
@@ -128,11 +131,12 @@ test('编辑页：顶部写着角色和默认出声方式；台词表一行一�
     await expect(page.getByTestId(`line-voice-${line.id}`)).toContainText('默认')
     await expect(page.getByTestId(`line-status-${line.id}`)).toContainText('未生成')
   }
-  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成所有需要重新生成的（3 句）')
-  // 左栏：材料在上、统计在下。
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成剩下的 3 句')
+  await expect(page.getByTestId('dubbing-model-name')).toHaveText('示例模型')
+  await expect(page.getByTestId('dubbing-reference')).toContainText('参考文本')
+  // 视频在左上角；工程统计并进了进度栏。
   await expect(page.getByTestId('dubbing-video')).toBeVisible()
-  await expect(page.getByTestId('stat-lines')).toContainText('3')
-  await expect(page.getByTestId('stat-voice-tts')).toContainText('3')
+  await expect(page.getByTestId('dubbing-progress-summary')).toContainText('已生成 0 / 3')
 })
 
 test('生成所有需要重新生成的：只启动一次推理服务，边合成边显示已完成几句，生成好的点一下就能听', async ({ page }) => {
@@ -145,7 +149,8 @@ test('生成所有需要重新生成的：只启动一次推理服务，边合�
   for (const line of all) {
     await expect(page.getByTestId(`line-status-${line.id}`)).toContainText('已生成', { timeout: 30_000 })
   }
-  await expect(page.getByTestId('dubbing-regenerate')).toBeDisabled()
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveCount(0)
+  await expect(page.getByTestId('export-primary')).toHaveText('导出成片')
   expect((await control('/service-starts')).count).toBe(before + 1)
 
   await page.getByTestId(`line-play-${all[0]!.id}`).click()
@@ -162,7 +167,7 @@ test('逐句面板：改文字后这一句写“需要重新生成”和原因�
   await expect(page.getByTestId(`line-status-${first!.id}`)).toContainText('需要重新生成')
   await expect(page.getByTestId(`line-reason-${first!.id}`)).toHaveText('改了文字')
   await expect(page.getByTestId(`line-status-${second!.id}`)).toContainText('已生成')
-  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成所有需要重新生成的（1 句）')
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成剩下的 1 句')
 
   await page.getByTestId('dubbing-regenerate').click()
   await expect(page.getByTestId(`line-status-${first!.id}`)).toContainText('已生成', { timeout: 30_000 })
@@ -281,7 +286,7 @@ test('关掉 TTS 声音来源插件：生成按钮、TTS 选项和模型控件�
   await setPlugin(page, 'dubbing-gsv', false)
   await page.goto(`/dubbings?id=${projectId}`)
   await expect(page.getByTestId('dubbing-detail')).toBeVisible()
-  await expect(page.getByTestId('dubbing-regenerate')).toBeDisabled()
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveCount(0)
   const [first] = await lines()
   await page.getByTestId(`line-row-${first!.id}`).click()
   await expect(page.getByTestId('line-voice-option-tts')).toHaveCount(0)
@@ -335,7 +340,7 @@ test('两百句的视频：在页面上改几句文字、换一句的参考音�
   await page.getByTestId(`line-row-${before[150]!.id}`).scrollIntoViewIfNeeded()
   await page.getByTestId(`line-row-${before[150]!.id}`).click()
   await page.getByTestId('line-voice-option-silent').click()
-  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成所有需要重新生成的（3 句）')
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成剩下的 3 句')
 
   await page.getByTestId('dubbing-regenerate').click()
   await expect.poll(async () => (await all()).filter((line) => line.versionCount === 2).length, { timeout: 60_000 }).toBe(3)

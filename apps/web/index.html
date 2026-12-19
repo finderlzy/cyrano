@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Cyrano</title>
+    <script>
+      // 选过就用选过的，没选过跟随系统；在页面画出来之前定下，免得闪一下另一套颜色。见 src/theme.ts
+      try {
+        var saved = localStorage.getItem('cyrano-theme')
+        var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

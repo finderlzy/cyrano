@@ -1,0 +1,7 @@
+name: cyrano
+channels:
+  - conda-forge
+dependencies:
+  - nodejs=24
+  - pnpm
+  - python=3.10

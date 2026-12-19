@@ -1,7 +1,7 @@
-// 配音编辑页的纯逻辑：状态标记、材料图标、正在念哪一句、时间轴重叠、合成进度、导出按钮。
+// 配音页的纯逻辑：状态标记、材料图标、列表排序、名字补全、正在念哪一句、时间轴重叠、合成进度、导出按钮。
 // 与界面分开，方便单独测；时间、大小的写法在 view.ts。
 import type { VoiceMarkKind } from '@cyrano/client-util'
-import type { DubbingExportKind, DubbingLine, DubbingMaterial, Task, VoiceCategory } from '@cyrano/shared'
+import type { DubbingExportKind, DubbingLine, DubbingMaterial, DubbingProject, Task, VoiceCategory } from '@cyrano/shared'
 
 export type Tone = 'ok' | 'warn' | 'info' | 'danger' | 'plain'
 
@@ -45,7 +45,34 @@ export function materialIcon(material: DubbingMaterial): 'video' | 'audio' | 'sc
 }
 
 export function regenerateLabel(count: number): string {
-  return `生成所有需要重新生成的（${count} 句）`
+  return `生成剩下的 ${count} 句`
+}
+
+/** 工程列表的顺序：改过的在前。没有“最近打开”的数据，就用修改时间，再不行用创建时间。 */
+export function sortProjects<T extends Pick<DubbingProject, 'updatedAt' | 'createdAt'>>(projects: T[]): T[] {
+  const time = (value: string): number => {
+    const at = Date.parse(value)
+    return Number.isNaN(at) ? 0 : at
+  }
+  return [...projects].sort((a, b) => time(b.updatedAt) - time(a.updatedAt) || time(b.createdAt) - time(a.createdAt))
+}
+
+/**
+ * 名字留空时用材料定一个：视频、音频用文件名，文稿用第一行开头。
+ * 后端仍然要求标题非空，所以由界面补上，不改接口含义。
+ */
+export function defaultProjectTitle(input: { fileName?: string | null; text?: string | null }): string {
+  const file = input.fileName?.trim()
+  if (file) {
+    const base = file.replace(/\.[^.]+$/, '').trim()
+    if (base) return base
+  }
+  const first = input.text
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean)
+  if (first) return first.length > 20 ? `${first.slice(0, 20)}…` : first
+  return '未命名配音'
 }
 
 /** 播放到 time 秒时正在念的那一句的编号；在空档里或结束之后为 null。 */
@@ -87,18 +114,6 @@ export function synthesisProgress(task: Pick<Task, 'steps'>): { completed: numbe
   if (!step || step.total === null) return null
   const completed = step.completed ?? 0
   return { completed, total: step.total, percent: Math.round((completed / step.total) * 100) }
-}
-
-/** 左栏统计里各状态各几句：已生成、需要重做、出错、未生成。 */
-export function lineCounts(lines: Array<Pick<DubbingLine, 'state' | 'error'>>): { ready: number; redo: number; failed: number; pending: number } {
-  const counts = { ready: 0, redo: 0, failed: 0, pending: 0 }
-  for (const line of lines) {
-    if (line.error) counts.failed += 1
-    else if (line.state === 'ready') counts.ready += 1
-    else if (line.state === 'stale') counts.redo += 1
-    else if (line.state === 'pending' || line.state === 'missing') counts.pending += 1
-  }
-  return counts
 }
 
 export interface ExportButton {

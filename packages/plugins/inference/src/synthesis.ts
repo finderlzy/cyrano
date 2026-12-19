@@ -2,7 +2,7 @@
 // 要不要先拉起 GSV、要不要换模型，都由 GSV 适配插件判断。
 import { statSync } from 'node:fs'
 import type { Context } from 'cordis'
-import { ErrorCodes, type ReferenceFile, type TaskTypeDefinition } from '@cyrano/shared'
+import { detectSynthesisLanguage, ErrorCodes, type ReferenceFile, type TaskTypeDefinition } from '@cyrano/shared'
 import { AppError } from '@cyrano/server-util'
 import type { ParamRegistry } from './params'
 import type { InferenceStore } from './store'
@@ -49,7 +49,8 @@ export function synthesisTask(
       const result = await ctx.gsv.synthesize({
         model: { gptPath: model.gptPath, sovitsPath: model.sovitsPath, label: model.name },
         text: record.text,
-        textLang: record.language,
+        // 合成语言只看这次要合成的文本，不让用户选；参考音频的语言仍然用登记时的那份。
+        textLang: detectSynthesisLanguage(record.text),
         refAudioPath: reference.path,
         promptText: reference.text,
         promptLang: reference.language,

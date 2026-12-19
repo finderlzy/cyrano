@@ -19,6 +19,7 @@ import {
 import { AppError } from '@cyrano/server-util'
 import { defaultMediaTools, type MediaTools } from '@cyrano/server-util/media'
 import { preprocessTask } from './pipeline'
+import { reRecognizeTask } from './recognize'
 import { registerRoutes } from './routes'
 import { StepRegistry } from './steps'
 import {
@@ -158,6 +159,7 @@ export const plugin = {
     })
 
     ctx.task.define(preprocessTask({ store, registry, media }))
+    ctx.task.define(reRecognizeTask({ store, registry }))
     new DatasetServiceImpl(ctx, store, registry)
     registerRoutes(ctx, { store, registry, media })
   },

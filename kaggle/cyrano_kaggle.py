@@ -27,7 +27,7 @@ import tarfile
 import time
 import urllib.request
 
-IMAGE = os.environ.get('CYRANO_IMAGE', 'finderlzy/cyrano-compute:0.2.1')
+IMAGE = os.environ.get('CYRANO_IMAGE', 'finderlzy/cyrano-compute:0.2.2')
 ROOT = os.environ.get('CYRANO_ROOT', '/')
 WORK = '/tmp/cyrano/work'
 CACHE = '/tmp/cyrano/cache'

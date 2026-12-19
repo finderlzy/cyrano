@@ -1,8 +1,8 @@
-// 试用区（TTS）：输入一句话，用选好的模型和参考音频合成并试听。原来的推理页就是这个。
+// 试听区（TTS）：输入一句话，用选好的模型和参考音频合成并试听。
+// 用哪个模型、哪条参考音频写成一行小字，点“换”才展开选择；语速等参数直接摆出来。
 // 点了模型表某一行的“试听”，就用那个模型把当前这句话（没写就用例句）合成一遍。
-// 参数面板按后端列出的参数画，调参插件放了控件就用它的，没放就用通用的滑块。
 import { useEffect, useRef, useState } from 'react'
-import { inferenceLanguages, type Inference, type InferenceLanguage, type InferenceParam, type Reference, type VoiceModel } from '@cyrano/shared'
+import type { Inference, InferenceParam, Reference, VoiceModel } from '@cyrano/shared'
 import {
   TaskProgress,
   apiGet,
@@ -14,9 +14,9 @@ import {
   ComputeHintView,
   useComputeHint,
 } from '@cyrano/client-util'
-import { formatParamValue, inferenceLanguageLabel, messageOf, requestParams, trialModelChoice, trialSentence } from './view'
+import { formatParamValue, messageOf, referenceLabel, requestParams, trialModelChoice, trialSentence } from './view'
 
-export function Trial({ controls, character, revision, listen }: EngineAreaProps & { controls: InferenceParamControls }) {
+export function Trial({ controls, character, revision, listen, goTo }: EngineAreaProps & { controls: InferenceParamControls }) {
   const [models, setModels] = useState<VoiceModel[]>([])
   const [references, setReferences] = useState<Reference[]>([])
   const [params, setParams] = useState<InferenceParam[]>([])
@@ -24,12 +24,11 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
   const [modelId, setModelId] = useState<number | null>(null)
   const [referenceId, setReferenceId] = useState<number | null>(null)
   const [text, setText] = useState('')
-  // 例句和发音语言默认跟角色的素材语言走；配别的语言的台词时可以改。
-  const [language, setLanguage] = useState<InferenceLanguage>(character.language)
   const [values, setValues] = useState<Record<string, number>>({})
   const [current, setCurrent] = useState<Inference | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [changing, setChanging] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const compute = useComputeHint()
   const alive = useRef(true)
@@ -58,11 +57,6 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
       .catch((reason) => alive.current && setError(messageOf(reason)))
   }, [character.id, revision])
 
-  // 换角色时发音语言回到这个角色的素材语言。
-  useEffect(() => {
-    setLanguage(character.language)
-  }, [character.id])
-
   // 模型和参考音频的选择：已选的还在就不动，不在了就重新选。
   useEffect(() => {
     setModelId((old) => (old !== null && models.some((item) => item.id === old) ? old : trialModelChoice(models, null, last.modelId)))
@@ -76,7 +70,14 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
   }, [models, references, last])
 
   const submit = async (useModel: number | null) => {
-    if (useModel === null || referenceId === null) return
+    if (useModel === null) {
+      setError('还没有可用的模型，先训练或导入一个。')
+      return
+    }
+    if (referenceId === null) {
+      setError('先到“参考音频”里登记一条，TTS 要模仿它的语气。')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -86,8 +87,8 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
           characterId: character.id,
           modelId: useModel,
           referenceId,
-          text: text.trim() || trialSentence(language),
-          language,
+          // 例句按角色的素材语言选；合成语言由后端按文本判断，界面不再让用户选。
+          text: text.trim() || trialSentence(character.language),
           params: requestParams(values, params),
         }),
       })
@@ -113,76 +114,61 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
     void submit(listen.modelId)
   }, [listen?.nonce, loaded])
 
-  const ready = modelId !== null && referenceId !== null
+  const chosenModel = models.find((item) => item.id === modelId) ?? null
+  const referenceIndex = references.findIndex((item) => item.id === referenceId)
+  const chosenReference = referenceIndex >= 0 ? references[referenceIndex] : null
 
   return (
     <div className="engine-trial stack" data-testid="trial-gsv">
-      <div className="t">试听</div>
       {!models.length ? (
         <p className="muted small" data-testid="trial-no-model">
           有了模型就能在这里试听。
         </p>
       ) : (
         <>
-          {!references.length ? (
-            <p className="muted small" data-testid="trial-no-reference">
-              先到下面的“参考音频”里登记一条，TTS 要模仿它的语气。
-            </p>
+          <div className="char-pick-row">
+            <span className="muted small" data-testid="trial-choice">
+              模型：{chosenModel?.name ?? '未选'} · 参考：{chosenReference ? referenceLabel(chosenReference, referenceIndex) : '还没登记'}
+            </span>
+            <button type="button" className="button button-quiet char-small" data-testid="trial-change" onClick={() => setChanging((value) => !value)}>
+              {changing ? '收起' : '换'}
+            </button>
+          </div>
+          {changing ? (
+            <div className="row-wrap" data-testid="trial-choose">
+              <select className="input select" data-testid="trial-model" value={modelId ?? ''} onChange={(event) => setModelId(Number(event.target.value))}>
+                {models.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}（{item.version}）{item.isDefault ? '（默认）' : ''}
+                  </option>
+                ))}
+              </select>
+              {references.length ? (
+                <select
+                  className="input select"
+                  data-testid="trial-reference"
+                  value={referenceId ?? ''}
+                  onChange={(event) => setReferenceId(Number(event.target.value))}
+                >
+                  {references.map((item, index) => (
+                    <option key={item.id} value={item.id}>
+                      {referenceLabel(item, index)}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
           ) : null}
           <div className="row-wrap">
             <input
               className="input trial-text"
               data-testid="trial-text"
-              placeholder={`要合成的话，不写就用例句：${trialSentence(language)}`}
+              placeholder={`要合成的话，不写就用例句：${trialSentence(character.language)}`}
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
-            <select
-              className="input select"
-              data-testid="trial-language"
-              value={language}
-              onChange={(event) => setLanguage(event.target.value as InferenceLanguage)}
-            >
-              {inferenceLanguages.map((item) => (
-                <option key={item} value={item}>
-                  {inferenceLanguageLabel(item)}
-                </option>
-              ))}
-            </select>
-            <select
-              className="input select"
-              data-testid="trial-model"
-              value={modelId ?? ''}
-              onChange={(event) => setModelId(Number(event.target.value))}
-            >
-              {models.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}（{item.version}）{item.isDefault ? '（默认）' : ''}
-                </option>
-              ))}
-            </select>
-            {references.length > 1 ? (
-              <select
-                className="input select"
-                data-testid="trial-reference"
-                value={referenceId ?? ''}
-                onChange={(event) => setReferenceId(Number(event.target.value))}
-              >
-                {references.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.text.length > 16 ? `${item.text.slice(0, 16)}…` : item.text}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <button
-              type="button"
-              className="button"
-              data-testid="trial-submit"
-              disabled={busy || !ready || compute.blocked}
-              onClick={() => void submit(modelId)}
-            >
-              合成试听
+            <button type="button" className="button button-primary" data-testid="trial-submit" disabled={busy} onClick={() => void submit(modelId)}>
+              合成
             </button>
             <ComputeHintView hint={compute.hint} />
           </div>
@@ -196,7 +182,14 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
       )}
       {error ? (
         <div className="notice notice-error" data-testid="trial-error">
-          {error}
+          <div className="between">
+            <span>{error}</span>
+            {!references.length ? (
+              <button type="button" className="button" data-testid="trial-go-reference" onClick={() => goTo('reference')}>
+                去参考音频
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
       {current ? <CurrentInference key={current.id} record={current} /> : null}
@@ -204,7 +197,7 @@ export function Trial({ controls, character, revision, listen }: EngineAreaProps
   )
 }
 
-// 折叠的参数面板。参数由后端列出：调参插件关掉，它的参数随之消失。
+// 参数直接摆在合成框下面（现在只有语速），不再折叠。参数由后端列出：调参插件关掉，它的参数随之消失。
 function ParamsPanel({
   params,
   values,
@@ -221,8 +214,7 @@ function ParamsPanel({
   useEffect(() => controls.subscribe(() => setVersion((value) => value + 1)), [controls])
 
   return (
-    <details className="stack" data-testid="inference-params">
-      <summary>参数</summary>
+    <div className="stack" data-testid="inference-params">
       {params.length ? (
         params.map((param) => {
           const Control = controls.get(param.name) ?? DefaultControl
@@ -233,11 +225,9 @@ function ParamsPanel({
           )
         })
       ) : (
-        <p className="muted small" data-testid="inference-params-empty">
-          没有可调的参数：调参插件都没有启用。
-        </p>
+        <span hidden data-testid="inference-params-empty" />
       )}
-    </details>
+    </div>
   )
 }
 

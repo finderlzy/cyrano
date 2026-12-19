@@ -17,6 +17,12 @@ export function clockTime(seconds: number): string {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${tail}` : `${minutes}:${tail}`
 }
 
+/** 在同一次浏览里跳地址，不刷新页面；外壳和页面都监听 popstate，跳完自己跟着换。 */
+export function navigateTo(path: string): void {
+  window.history.pushState(null, '', path)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
 /** 时间轴上一句的位置和宽度，百分比。时长不合法时给一个最小宽度，仍然看得到。 */
 export function barStyle(entry: Pick<DubbingTimelineEntry, 'start' | 'end'>, duration: number): { left: string; width: string } {
   if (!(duration > 0)) return { left: '0%', width: '100%' }

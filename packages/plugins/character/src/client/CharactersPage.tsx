@@ -1,5 +1,5 @@
-// 角色页：左边是角色列表（每个角色带小状态），右边是选中角色的详情（资料和四步）；还没有角色时显示空状态，引导新建。
-// 新建角色在对话框里做。四步里的内容由各插件放进角色页预留的位置，这里只管骨架。
+// 角色页分两层：没选角色时是全部角色的列表，地址带 ?id= 时是角色详情。
+// 列表页一张卡片一个角色，卡片上写素材语言和已有模型；详情页去掉左栏占满宽度，四步在下面。
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from 'cordis'
 import { languages, type Language, type Character } from '@cyrano/shared'
@@ -7,21 +7,19 @@ import { apiGet, apiRequest, useQueryId } from '@cyrano/client-util'
 import { CharacterDetail } from './CharacterDetail'
 import { StatusLine } from './StatusLine'
 import { Steps, useRevision } from './Steps'
-import { languageLabel, messageOf } from './view'
+import { languageLabel, messageOf, navigateTo } from './view'
 
 export function CharactersPage({ ctx }: { ctx: Context }) {
   const [characters, setCharacters] = useState<Character[] | null>(null)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [language, setLanguage] = useState<Language>('zh')
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
-  // 任何块改了数据就加一，各块和左边列表的小状态据此重读。
+  // 任何块改了数据就加一，各块和角色列表的小状态据此重读。
   const [revision, changed] = useRevision()
-  // 从任务浮层等处跳来时，地址里带着要选中的角色。
+  // 从任务浮层等处跳来时，地址里带着要打开的角色。
   const queryId = useQueryId('id')
-  // 页面是否还在。请求回来时页面可能已被卸掉（插件被关），那就不再更新界面。
   const alive = useRef(true)
 
   useEffect(() => {
@@ -34,20 +32,21 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
   // 以后端为准：增删改之后都重新读一遍，不在前端自己拼数据。
   const reload = async () => {
     const list = await apiGet<Character[]>('/api/characters')
-    if (!alive.current) return
-    setCharacters(list)
-    // 选中的还在就不动；没选或选中的没了，选第一个。
-    setSelectedId((current) => (list.some((item) => item.id === current) ? current : (list[0]?.id ?? null)))
+    if (alive.current) setCharacters(list)
+    return list
   }
-
-  // 地址里的角色编号变了（或列表刚读到），就选中它。
-  useEffect(() => {
-    if (queryId !== null && characters?.some((item) => item.id === queryId)) setSelectedId(queryId)
-  }, [queryId, characters])
 
   useEffect(() => {
     reload().catch((reason) => alive.current && setError(messageOf(reason)))
   }, [])
+
+  // 地址里的角色已经不在了：回到列表页。
+  useEffect(() => {
+    if (queryId === null || characters === null) return
+    if (characters.some((item) => item.id === queryId)) return
+    window.history.replaceState(null, '', '/characters')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [queryId, characters])
 
   const create = async () => {
     if (!name.trim()) return
@@ -58,11 +57,11 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
         method: 'POST',
         body: JSON.stringify({ name, language }),
       })
-      setName('')
       await reload()
       if (alive.current) {
-        setSelectedId(created.id)
+        setName('')
         setCreating(false)
+        navigateTo(`/characters?id=${created.id}`)
       }
     } catch (reason) {
       if (alive.current) setError(messageOf(reason))
@@ -71,9 +70,8 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
     }
   }
 
-  const selected = characters?.find((item) => item.id === selectedId) ?? null
+  const selected = queryId === null ? null : (characters?.find((item) => item.id === queryId) ?? null)
 
-  // 新建角色的对话框。
   const dialog = (
     <div className="modal-backdrop" data-testid="character-dialog">
       <div className="modal stack">
@@ -125,28 +123,6 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
     </div>
   )
 
-  // 没有角色：空状态，告诉用户这里会放什么，并给出开始的按钮。
-  if (characters && characters.length === 0) {
-    return (
-      <section className="page">
-        {error ? (
-          <div className="notice notice-error" data-testid="character-error">
-            {error}
-          </div>
-        ) : null}
-        <div className="empty" data-testid="character-empty">
-          <h2>还没有角色</h2>
-          <p>新建角色，导入它的语音素材，训练出它的声音。</p>
-          <button type="button" className="button button-primary" data-testid="character-empty-new" onClick={() => setCreating(true)}>
-            新建角色
-          </button>
-          <p className="muted small">有了角色的声音之后，到“配音”里导入你的视频，台词会按句识别出来，再逐句换成角色的声音。</p>
-        </div>
-        {creating ? dialog : null}
-      </section>
-    )
-  }
-
   return (
     <section className="page char-page" data-testid="character-page">
       {error ? (
@@ -155,49 +131,65 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
         </div>
       ) : null}
 
-      <div className="char-layout">
-        <aside className="char-side">
-          <div className="between char-side-head">
-            <strong>角色</strong>
-            <div className="row-wrap">
-              <span className="muted small" data-testid="character-total">
-                共 {characters?.length ?? 0} 个
-              </span>
-              <button type="button" className="button" data-testid="character-new" onClick={() => setCreating(true)}>
-                + 新建
-              </button>
-            </div>
+      {selected ? (
+        <div className="char-detail-page">
+          <CharacterDetail
+            key={selected.id}
+            character={selected}
+            onBack={() => navigateTo('/characters')}
+            onChanged={async () => {
+              await reload()
+            }}
+            onDeleted={() => {
+              navigateTo('/characters')
+              void reload()
+            }}
+          />
+          <div className="char-detail-status">
+            <StatusLine character={selected} slots={ctx.characterSlots} revision={revision} />
           </div>
-          <ul className="list" data-testid="character-list">
-            {characters?.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={item.id === selectedId ? 'pick pick-active' : 'pick'}
-                  data-testid={`character-item-${item.id}`}
-                  onClick={() => setSelectedId(item.id)}
-                >
-                  <strong>{item.name}</strong>
-                  <span className="muted small">
+          <Steps key={`steps-${selected.id}`} character={selected} slots={ctx.characterSlots} revision={revision} changed={changed} />
+        </div>
+      ) : characters === null ? (
+        <div className="card muted">加载中…</div>
+      ) : characters.length === 0 ? (
+        <div className="empty char-welcome" data-testid="character-empty">
+          <h2>还没有角色</h2>
+          <p>新建角色，导入它的语音素材，训练出它的声音。</p>
+          <button type="button" className="button button-primary char-new-large" data-testid="character-empty-new" onClick={() => setCreating(true)}>
+            新建角色
+          </button>
+          <p className="muted small">有了角色的声音之后，到“配音”里导入视频，台词会按句识别出来，再逐句换成角色的声音。</p>
+        </div>
+      ) : (
+        <>
+          <div className="char-list-head">
+            <div>
+              <h1>全部角色</h1>
+              <p className="muted small">一个角色一张卡片；有几个模型、还差什么，都写在上面。</p>
+            </div>
+            <button type="button" className="button button-primary" data-testid="character-new" onClick={() => setCreating(true)}>
+              + 新建角色
+            </button>
+          </div>
+          <ul className="char-cards" data-testid="character-list">
+            {characters.map((item) => (
+              <li key={item.id} className="char-card" data-testid={`character-card-${item.id}`}>
+                <button type="button" className="char-card-main" data-testid={`character-item-${item.id}`} onClick={() => navigateTo(`/characters?id=${item.id}`)}>
+                  <span className="char-card-title">
+                    <strong>{item.name}</strong>
+                    <span className="status">{languageLabel(item.language)}</span>
+                  </span>
+                  <span className="muted small" data-testid={`character-card-status-${item.id}`}>
                     <StatusLine character={item} slots={ctx.characterSlots} revision={revision} />
                   </span>
                 </button>
               </li>
             ))}
           </ul>
-        </aside>
+        </>
+      )}
 
-        <div className="char-detail">
-          {selected ? (
-            <>
-              <CharacterDetail key={selected.id} character={selected} onChanged={reload} />
-              <Steps key={`steps-${selected.id}`} character={selected} slots={ctx.characterSlots} revision={revision} changed={changed} />
-            </>
-          ) : (
-            <div className="card muted">在左边选一个角色，或新建一个。</div>
-          )}
-        </div>
-      </div>
       {creating ? dialog : null}
     </section>
   )

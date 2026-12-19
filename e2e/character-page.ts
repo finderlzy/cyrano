@@ -1,40 +1,51 @@
-// 角色页端到端测试共用的操作：选角色、展开某一步、读当前选中的角色编号。
+// 角色页端到端测试共用的操作：选角色、切到某一步、读当前打开的角色编号。
 import { expect, type Page } from '@playwright/test'
 
-/** 选中名字对得上的角色。 */
+/** 回到全部角色，点名字对得上的角色卡片，等详情页打开。 */
 export async function selectCharacter(page: Page, name: string) {
+  await page.goto('/characters')
   await page.locator('[data-testid^="character-item-"]', { hasText: name }).first().click()
   await expect(page.getByTestId('character-title')).toHaveText(name)
+  await expect(page).toHaveURL(/\/characters\?id=\d+/)
 }
 
-/** 当前选中的角色编号。 */
+/** 当前打开的角色编号；从地址里读。 */
 export async function selectedCharacterId(page: Page): Promise<number> {
-  const testid = await page.locator('[data-testid^="character-item-"].pick-active').getAttribute('data-testid')
-  return Number(testid!.replace('character-item-', ''))
+  const url = new URL(page.url())
+  const id = url.searchParams.get('id')
+  if (!id) throw new Error('当前不在角色详情页')
+  return Number(id)
 }
 
-/** 展开某一步（已经展开就不动）。 */
-export async function openStep(page: Page, id: 'material' | 'clean' | 'model' | 'reference') {
+/** 切到某一步；已经选中就不动。 */
+export async function openStep(page: Page, id: 'material' | 'clean' | 'reference' | 'model') {
   const step = page.getByTestId(`step-${id}`)
   await expect(step).toBeVisible()
   if ((await step.getAttribute('data-expanded')) !== 'true') await page.getByTestId(`step-toggle-${id}`).click()
   await expect(step).toHaveAttribute('data-expanded', 'true')
+  await expect(page.getByTestId(`step-body-${id}`)).toBeVisible()
 }
 
-/** 收起某一步（已经收起就不动）。 */
-export async function closeStep(page: Page, id: 'material' | 'clean' | 'model' | 'reference') {
+/** 离开某一步：切到另一条还看得见的步骤；没有别的步骤可切就不动。 */
+export async function closeStep(page: Page, id: 'material' | 'clean' | 'reference' | 'model') {
   const step = page.getByTestId(`step-${id}`)
-  if ((await step.getAttribute('data-expanded')) === 'true') await page.getByTestId(`step-toggle-${id}`).click()
-  await expect(step).toHaveAttribute('data-expanded', 'false')
+  if ((await step.getAttribute('data-expanded')) !== 'true') return
+  for (const target of ['material', 'clean', 'reference', 'model'] as const) {
+    if (target === id || !(await page.getByTestId(`step-${target}`).count())) continue
+    await page.getByTestId(`step-toggle-${target}`).click()
+    return
+  }
 }
 
-/** 新建角色：空状态里和有角色时的“新建”按钮不同，点页面上现有的那个，再在对话框里填。 */
+/** 新建角色：列表页右上角或空状态里的按钮，填名字和语言。 */
 export async function createCharacter(page: Page, name: string, language: '中文' | '日语' = '中文') {
+  await page.goto('/characters')
   await page.locator('[data-testid="character-new"], [data-testid="character-empty-new"]').first().click()
   await page.getByTestId('character-new-name').fill(name)
   await page.getByTestId('character-new-language').selectOption({ label: language })
   await page.getByTestId('character-create').click()
   await expect(page.getByTestId('character-title')).toHaveText(name)
+  await expect(page).toHaveURL(/\/characters\?id=\d+/)
 }
 
 /**

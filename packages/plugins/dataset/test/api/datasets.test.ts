@@ -35,6 +35,8 @@ describe('每个角色始终一份数据集', () => {
       pendingMaterialCount: 0,
       sliceCount: 0,
       keptSliceCount: 0,
+      flaggedSliceCount: 0,
+      reRecognizeSliceCount: 0,
       unreviewedCount: 0,
       totalDuration: 0,
       createdAt: expect.any(String),

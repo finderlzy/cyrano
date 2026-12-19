@@ -7,12 +7,18 @@ test.describe.configure({ mode: 'serial' })
 const control = (action: 'heal' | 'break') =>
   fetch(`http://127.0.0.1:3102/${action}`).then((response) => response.text())
 
-test('没就绪时，首页把用户带到设置页，计算环境块显示地址、连接失败和原因，没有安装的东西', async ({ page }) => {
+test('没就绪时，首页不跳走，顶栏提示点了去设置页；计算环境块显示地址、连接失败和原因，没有安装的东西', async ({ page }) => {
   await page.goto('/')
+  await expect(page).not.toHaveURL(/\/settings$/)
+  await page.getByTestId('environment-hint').click()
   await expect(page).toHaveURL(/\/settings$/)
   await expect(page.getByRole('heading', { name: '计算环境', exact: true })).toBeVisible()
   await expect(page.getByTestId('env-status')).toHaveText('没就绪')
   await expect(page.getByTestId('env-url')).toContainText('http://')
+  // 计算端地址和连接状态合成一行，不再重复“现在用的是本机默认的地址”。
+  await expect(page.getByTestId('compute-address')).toContainText('计算端：')
+  await expect(page.getByTestId('compute-address')).not.toContainText('现在用的是')
+  await expect(page.getByTestId('compute-address-edit')).toHaveText('修改')
   await expect(page.getByTestId('env-step-compute-status')).toHaveText('连不上')
   await expect(page.getByTestId('env-step-compute-error')).toContainText('连不上计算容器')
   await expect(page.getByTestId('env-gsv')).toHaveText('未启动')

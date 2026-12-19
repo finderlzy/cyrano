@@ -271,6 +271,48 @@ describe('发起训练 POST /api/trainings', () => {
   })
 })
 
+describe('训练结束后的清理', () => {
+  it('成功后清掉续训存档、中间权重和产物记录，保留预处理特征', async () => {
+    const { character } = await h.ready()
+    const training = await train({ characterId: character.id, baseModel: 'v2Pro', modelName: '清理', params: quick })
+    expect((await h.waitTask(training.taskId)).status).toBe('succeeded')
+    const expDir = join(h.root, 'work', 'trainings', String(training.id))
+
+    // 续训存档和中间权重都不在了。
+    expect(existsSync(join(expDir, 'logs_s1_v2Pro'))).toBe(false)
+    expect(existsSync(join(expDir, 'logs_s2_v2Pro'))).toBe(false)
+    expect(existsSync(join(expDir, 'weights'))).toBe(false)
+    expect(existsSync(join(expDir, 'outputs.json'))).toBe(false)
+
+    // 重新训练还要用的预处理特征留着。
+    for (const feature of ['2-name2text.txt', '6-name2semantic.tsv', '4-cnhubert', '5-wav32k', '7-sv_cn']) {
+      expect(existsSync(join(expDir, feature)), feature).toBe(true)
+    }
+    // 权重已经移交给登记的模型，模型照常可用。
+    const done = (await h.request(`/api/gsv/trainings/${training.id}`)).body as Training
+    expect(done.modelId).toBeGreaterThan(0)
+    const model = h.host.ctx.get('gsvModel')!.getModel(done.modelId!)
+    expect(existsSync(model!.gptPath)).toBe(true)
+    expect(existsSync(model!.sovitsPath)).toBe(true)
+  })
+
+  it('失败时不清理：续训存档和产物记录留着，重试还能接着做', async () => {
+    const { character } = await h.ready()
+    h.fake({ failScript: 's1_train.py' })
+    try {
+      const training = await train({ characterId: character.id, baseModel: 'v2Pro', modelName: '不清理', params: quick })
+      expect((await h.waitTask(training.taskId)).status).toBe('failed')
+      const expDir = join(h.root, 'work', 'trainings', String(training.id))
+      // 声学模型的存档是接着训的依据，失败后必须还在。
+      expect(existsSync(join(expDir, 'logs_s2_v2Pro'))).toBe(true)
+      expect(existsSync(join(expDir, 'outputs.json'))).toBe(true)
+      expect(existsSync(join(expDir, '6-name2semantic.tsv'))).toBe(true)
+    } finally {
+      h.fake({ failScript: undefined })
+    }
+  })
+})
+
 describe('训练记录 GET /api/trainings', () => {
   it('列表可按角色、数据集筛选；单条记录', async () => {
     const a = await h.ready()

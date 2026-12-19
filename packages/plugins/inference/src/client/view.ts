@@ -1,17 +1,11 @@
 // 推理页用的逻辑和显示文字，与界面分开，方便单独测试。
 import { ApiError } from '@cyrano/client-util'
-import type { InferenceLanguage, InferenceParam } from '@cyrano/shared'
+import type { InferenceParam, Language, Reference } from '@cyrano/shared'
 
 /** 默认选中：沿用上次的选择；上次的已经不在了或没有上次，选第一个。 */
 export function defaultSelection(items: Array<{ id: number }>, last: number | null): number | null {
   if (last !== null && items.some((item) => item.id === last)) return last
   return items[0]?.id ?? null
-}
-
-const languageLabels: Record<InferenceLanguage, string> = { zh: '中文', ja: '日语', auto: '自动识别' }
-
-export function inferenceLanguageLabel(language: InferenceLanguage): string {
-  return languageLabels[language] ?? language
 }
 
 /** 参数值按步长的精度显示，例如步长 0.05 就保留两位小数。 */
@@ -49,7 +43,12 @@ export function trialModelChoice(models: Array<{ id: number; isDefault: boolean 
   return models[0]?.id ?? null
 }
 
-/** 试听的例句：按选的语言给一句；自动识别时给一句中文。 */
-export function trialSentence(language: InferenceLanguage): string {
+/** 试听的例句：按角色的素材语言给一句。 */
+export function trialSentence(language: Language): string {
   return language === 'ja' ? '今日はいい天気ですね。' : '今天天气真好。'
+}
+
+/** 参考音频的显示名：有备注用备注，老数据没有备注就按登记顺序叫“参考 N”。 */
+export function referenceLabel(reference: Pick<Reference, 'note'>, index: number): string {
+  return reference.note.trim() || `参考 ${index + 1}`
 }

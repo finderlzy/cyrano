@@ -1,11 +1,12 @@
-// 新建配音：先问“手里有什么”（四种材料）和“用哪个角色”，其余由材料决定。
+// 新建配音：先问“手里有什么”（四种材料），再选用哪个角色；名字可以留空，拿文件名补。
 // 选角色时显示它已有的出声方式（和角色列表里的小状态是同一份）；材料不同，要的文件不同。
 // 视频里有自己念的台词、一段音频：建好后马上开始识别。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Character, DubbingDetail, DubbingMaterial, DubbingMaterialInfo, Language, LineSourceInfo } from '@cyrano/shared'
 import { apiGet, apiRequest, useSlotItems, type CharacterSlots } from '@cyrano/client-util'
 import { Icon, type IconName } from './icons'
-import { messageOf } from './view'
+import { defaultProjectTitle } from './page-view'
+import { messageOf, navigateTo } from './view'
 
 const materialIcons: Record<DubbingMaterial, IconName> = {
   'video-voice': 'video',
@@ -38,7 +39,14 @@ function CharacterVoices({ character, slots }: { character: Character; slots: Ch
       {shown.map((item) => (
         <span key={item.id}>{parts[item.id]}</span>
       ))}
-      {reported && !shown.length ? <span className="muted">还没有模型，先到角色页训练或导入</span> : null}
+      {reported && !shown.length ? (
+        <span className="row-wrap" data-testid="dubbing-character-no-model">
+          <span className="muted">还没有模型，先到角色页训练或导入</span>
+          <button type="button" className="button dub-small" data-testid="dubbing-create-go-train" onClick={() => navigateTo(`/characters?id=${character.id}`)}>
+            去训练
+          </button>
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -100,11 +108,15 @@ export function CreateDialog({
   const character = characters.find((item) => item.id === characterId) ?? null
   const info = materials.find((item) => item.material === material)
   const isVoice = info?.defaultVoice === 'convert'
+  // 名字可以留空：提交时用文件名或文稿第一行补上。后端仍然要求标题非空，界面这里补。
   const ready =
-    !!title.trim() &&
     characterId !== null &&
     !!info?.available &&
     (material === 'script' ? !!text.trim() || !!textFile : !!file && (material !== 'video-subtitle' || !!subtitle))
+  const titleFromMaterial = defaultProjectTitle({
+    fileName: material === 'script' ? textFile?.name : file?.name,
+    text: material === 'script' ? text : null,
+  })
 
   const submit = async () => {
     if (!ready || !material || characterId === null) return
@@ -112,7 +124,7 @@ export function CreateDialog({
     setError(null)
     try {
       const form = new FormData()
-      form.append('title', title.trim())
+      form.append('title', title.trim() || titleFromMaterial)
       form.append('characterId', String(characterId))
       form.append('material', material)
       if (material === 'script') {
@@ -175,10 +187,6 @@ export function CreateDialog({
 
         <div className="dub-form">
           <label className="field">
-            名字
-            <input className="input" value={title} placeholder="例如：第一集" data-testid="dubbing-new-title" onChange={(event) => setTitle(event.target.value)} />
-          </label>
-          <label className="field">
             用哪个角色
             <select
               className="input select"
@@ -192,6 +200,10 @@ export function CreateDialog({
                 </option>
               ))}
             </select>
+          </label>
+          <label className="field">
+            名字（可以不填）
+            <input className="input" value={title} placeholder="留空就用文件名" data-testid="dubbing-new-title" onChange={(event) => setTitle(event.target.value)} />
           </label>
           {material === 'script' ? (
             <>

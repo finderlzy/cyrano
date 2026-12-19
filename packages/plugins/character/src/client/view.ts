@@ -13,3 +13,9 @@ export function messageOf(reason: unknown): string {
   if (reason instanceof ApiError) return reason.message
   return reason instanceof Error ? reason.message : String(reason)
 }
+
+/** 在同一次浏览里跳地址，不刷新页面；外壳和各页面都监听 popstate，跳完自己跟着换。 */
+export function navigateTo(path: string): void {
+  window.history.pushState(null, '', path)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}

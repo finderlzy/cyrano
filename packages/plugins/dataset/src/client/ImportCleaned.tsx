@@ -13,17 +13,26 @@ export function ImportCleanedButton({
   disabled,
   onChanged,
   testid = 'import-cleaned',
+  link = false,
 }: {
   dataset: Dataset
   disabled?: boolean
   onChanged(): void
   /** testid 前缀，素材和清洗校对两处各用各的。 */
   testid?: string
+  /** 显示成一行小字链接，而不是普通按钮。 */
+  link?: boolean
 }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" className="button button-quiet" data-testid={`${testid}-open`} disabled={disabled} onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className={link ? 'button button-quiet char-link' : 'button button-quiet'}
+        data-testid={`${testid}-open`}
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
         导入已清洗好的音频
       </button>
       {open ? (

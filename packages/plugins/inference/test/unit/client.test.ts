@@ -6,7 +6,7 @@ import { ParamControlsService } from '../../src/client/controls'
 import {
   defaultSelection,
   formatParamValue,
-  inferenceLanguageLabel,
+  referenceLabel,
   requestParams,
   trialModelChoice,
   trialSentence,
@@ -39,11 +39,6 @@ describe('默认选中', () => {
 })
 
 describe('显示文字', () => {
-  it('合成语言', () => {
-    expect(inferenceLanguageLabel('zh')).toBe('中文')
-    expect(inferenceLanguageLabel('ja')).toBe('日语')
-    expect(inferenceLanguageLabel('auto')).toBe('自动识别')
-  })
   it('参数值按步长的精度显示', () => {
     expect(formatParamValue(1, 0.05)).toBe('1.00')
     expect(formatParamValue(1.25, 0.05)).toBe('1.25')
@@ -108,5 +103,13 @@ describe('试听的例句', () => {
   it('按角色的素材语言给一句', () => {
     expect(trialSentence('zh')).toBe('今天天气真好。')
     expect(trialSentence('ja')).toBe('今日はいい天気ですね。')
+  })
+})
+
+describe('参考音频的显示名', () => {
+  it('有备注用备注，没有备注按顺序叫“参考 N”', () => {
+    expect(referenceLabel({ note: '平静' }, 0)).toBe('平静')
+    expect(referenceLabel({ note: '  ' }, 0)).toBe('参考 1')
+    expect(referenceLabel({ note: '' }, 2)).toBe('参考 3')
   })
 })

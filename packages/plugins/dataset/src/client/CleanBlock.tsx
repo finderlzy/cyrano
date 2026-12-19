@@ -1,4 +1,5 @@
-// 清洗校对这一步：上面是清洗流水线各步（去背景音、去混响、切片、识别）的状态，下面按切片校对。
+// 清洗校对这一步：清洗时上面显示流水线各步（去背景音、去混响、切片、识别）的状态，下面按切片校对。
+// 流程卡片只在清洗中或失败时出现，清洗完成后只留切片表。
 // 出错写在这一步里，说清是哪个文件、哪一步出了什么错，给出“从这一步继续”“跳过这一步”（只对可跳过的）“看日志”；
 // 继续就是重试这个任务：已完成的步骤和已处理完的素材不重跑。
 // 出错的显示、继续和看日志是任务进度组件自带的，这里只改按钮上的字、加上“跳过这一步”。
@@ -92,6 +93,8 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
   const busy = dataset.status === 'preprocessing'
   const cards = stepCardStates(steps, dataset, task)
   const showTask = task && (busy || task.status !== 'succeeded')
+  // 流程卡片只在清洗中或失败时有用；全部完成后收起来，把位置留给切片表。
+  const showCards = busy || task?.status === 'failed'
   const shownError = error ?? loadError
   const resume = resumeStep(task)
   const resumeLabel = resume ? `从${resume.name}继续` : undefined
@@ -100,34 +103,36 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
     <div className="stack" data-testid="clean-block">
       {current.state === 'blocked' ? <p className="muted small">{current.hint}。</p> : null}
 
-      <div className="clean-cards" data-testid="preprocess-steps">
-        {steps.map((step) => {
-          const card = cards.find((item) => item.id === step.id)!
-          const canSkip = step.skippable && dataset.pendingMaterialCount > 0 && !busy
-          return (
-            <div key={step.id} className={`clean-card clean-card-${card.state}`} data-testid={`step-${step.id}`} data-state={card.state}>
-              <div className="clean-card-name">{step.title}</div>
-              <span className="muted small" data-testid={`step-state-${step.id}`}>
-                {stepCardLabels[card.state]}
-              </span>
-              {canSkip ? (
-                <label className="small">
-                  <input
-                    type="checkbox"
-                    data-testid={`step-skip-${step.id}`}
-                    checked={skip.includes(step.id)}
-                    onChange={(event) =>
-                      setSkip((old) => (event.target.checked ? [...old, step.id] : old.filter((id) => id !== step.id)))
-                    }
-                  />{' '}
-                  跳过
-                </label>
-              ) : null}
-            </div>
-          )
-        })}
-        {steps.length === 0 ? <p className="muted small">没有可用的清洗步骤，请先启用清洗步骤插件。</p> : null}
-      </div>
+      {showCards ? (
+        <div className="clean-cards" data-testid="preprocess-steps">
+          {steps.map((step) => {
+            const card = cards.find((item) => item.id === step.id)!
+            const canSkip = step.skippable && dataset.pendingMaterialCount > 0 && !busy
+            return (
+              <div key={step.id} className={`clean-card clean-card-${card.state}`} data-testid={`step-${step.id}`} data-state={card.state}>
+                <div className="clean-card-name">{step.title}</div>
+                <span className="muted small" data-testid={`step-state-${step.id}`}>
+                  {stepCardLabels[card.state]}
+                </span>
+                {canSkip ? (
+                  <label className="small">
+                    <input
+                      type="checkbox"
+                      data-testid={`step-skip-${step.id}`}
+                      checked={skip.includes(step.id)}
+                      onChange={(event) =>
+                        setSkip((old) => (event.target.checked ? [...old, step.id] : old.filter((id) => id !== step.id)))
+                      }
+                    />{' '}
+                    跳过
+                  </label>
+                ) : null}
+              </div>
+            )
+          })}
+          {steps.length === 0 ? <p className="muted small">没有可用的清洗步骤，请先启用清洗步骤插件。</p> : null}
+        </div>
+      ) : null}
 
       {showTask ? (
         <TaskProgress
@@ -159,7 +164,7 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
         {!busy && dataset.pendingMaterialCount > 0 ? (
           <button
             type="button"
-            className="button button-primary"
+            className="button"
             data-testid="preprocess-start"
             disabled={!steps.length || compute.blocked}
             onClick={() => void start()}
@@ -175,7 +180,7 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
 
       <div className="row-wrap muted small" data-testid="clean-extra-actions">
         <span>已经有清洗好的音频？</span>
-        <ImportCleanedButton dataset={dataset} disabled={busy} onChanged={changed} testid="import-cleaned" />
+        <ImportCleanedButton dataset={dataset} disabled={busy} onChanged={changed} testid="import-cleaned" link />
       </div>
 
       {canUseDirectly(dataset) ? (
@@ -185,44 +190,7 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
         </div>
       ) : null}
 
-      {expanded && dataset.sliceCount > 0 ? <Slices dataset={dataset} onChange={changed} /> : null}
-
-      {dataset.sliceCount > 0 ? (
-        <ReviewComplete dataset={dataset} busy={busy} onChange={changed} />
-      ) : null}
-    </div>
-  )
-}
-
-function ReviewComplete({ dataset, busy, onChange }: { dataset: { id: number; unreviewedCount: number }; busy: boolean; onChange(): void }) {
-  const [error, setError] = useState<string | null>(null)
-  const complete = async () => {
-    setError(null)
-    try {
-      await apiRequest(`/api/datasets/${dataset.id}/review/complete`, { method: 'POST' })
-      onChange()
-    } catch (reason) {
-      setError(messageOf(reason))
-    }
-  }
-  return (
-    <div className="stack">
-      {error ? (
-        <div className="notice notice-error" data-testid="review-error">
-          {error}
-        </div>
-      ) : null}
-      <div className="actions">
-        <button
-          type="button"
-          className="button button-primary"
-          data-testid="review-complete"
-          disabled={busy || dataset.unreviewedCount === 0}
-          onClick={() => void complete()}
-        >
-          确认校对完成
-        </button>
-      </div>
+      {expanded && dataset.sliceCount > 0 ? <Slices dataset={dataset} busy={busy} onChange={changed} /> : null}
     </div>
   )
 }

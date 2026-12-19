@@ -1,6 +1,6 @@
 // GSV 模型页用的显示文字，与界面分开，方便单独测试。
 import { ApiError } from '@cyrano/client-util'
-import type { Language, Reference, VoiceModel } from '@cyrano/shared'
+import { REFERENCE_MAX_SECONDS, REFERENCE_MIN_SECONDS, type Language, type Reference, type Slice, type VoiceModel } from '@cyrano/shared'
 import type { BlockReport } from '@cyrano/client-util'
 
 export const languageLabels: Record<Language, string> = { zh: '中文', ja: '日语' }
@@ -39,9 +39,28 @@ export function gsvModelReport(modelCount: number): Pick<BlockReport, 'state'> {
   return modelCount > 0 ? { state: 'done' } : { state: 'active' }
 }
 
-/** 参考音频这一步：先要有 GSV 模型才能登记（从切片登记过的也算做过）。 */
-export function referenceReport(modelCount: number, referenceCount: number): BlockReport {
+/** 参考音频这一步：登记了一条就算完成；没有就去挑切片或直接上传，不要求先有模型。 */
+export function referenceReport(referenceCount: number): BlockReport {
   if (referenceCount > 0) return { state: 'done', summary: `${referenceCount} 条` }
-  if (modelCount === 0) return { state: 'blocked', hint: '有了 GSV 模型后登记' }
   return { state: 'active' }
+}
+
+/** 参考音频的显示名：用备注；老数据没有备注就按顺序叫“参考 N”。 */
+export function referenceName(reference: Pick<Reference, 'note'>, index: number): string {
+  return reference.note.trim() || `参考 ${index + 1}`
+}
+
+/** 能从切片里挑来当参考音频的：已校对、没剔除、文本非空、时长在 3 到 10 秒之间。 */
+export function canBeReference(slice: Pick<Slice, 'reviewed' | 'excluded' | 'duration' | 'text'>): boolean {
+  return (
+    slice.reviewed &&
+    !slice.excluded &&
+    slice.text.trim() !== '' &&
+    slice.duration >= REFERENCE_MIN_SECONDS &&
+    slice.duration <= REFERENCE_MAX_SECONDS
+  )
+}
+
+export function referenceCandidates(slices: Slice[]): Slice[] {
+  return slices.filter(canBeReference)
 }

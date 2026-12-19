@@ -29,7 +29,7 @@ describe('POST /api/gsv/references：上传', () => {
       text: '今日はいい天気ですね。',
       language: 'ja',
       duration: 5,
-      note: '',
+      note: '参考 1',
       source: 'upload',
       sliceId: null,
       createdAt: expect.any(String),
@@ -39,6 +39,19 @@ describe('POST /api/gsv/references：上传', () => {
   it('可以指定语言和备注', async () => {
     const reply = await upload({ ...good, language: 'zh', note: '平静' })
     expect(reply.body).toMatchObject({ language: 'zh', note: '平静' })
+  })
+
+  it('备注为空时自动叫“参考 N”：取现有“参考 数字”里最大的加一', async () => {
+    expect((await upload({ ...good })).body.note).toBe('参考 1')
+    expect((await upload({ ...good, note: '  ' })).body.note).toBe('参考 2')
+    expect((await upload({ ...good, note: '自定义' })).body.note).toBe('自定义')
+    expect((await upload({ ...good })).body.note).toBe('参考 3')
+    // 只认完整的“参考 数字”，别的备注不影响计数。
+    expect((await upload({ ...good, note: '参考 9 的补充' })).body.note).toBe('参考 9 的补充')
+    expect((await upload({ ...good })).body.note).toBe('参考 4')
+    // 序号按角色分别算。
+    const other = (await h.send('POST', '/api/characters', { name: '别人', language: 'zh' })).body
+    expect((await upload({ ...good }, other.id)).body.note).toBe('参考 1')
   })
 
   it('不把文件路径透给前端', async () => {
@@ -144,10 +157,10 @@ describe('POST /api/gsv/references：从切片登记', () => {
     })
   })
 
-  it('可以改写文本；没给语言时取角色的', async () => {
+  it('可以改写文本；没给语言时取角色的；没给备注时自动叫“参考 N”', async () => {
     h.probe.slices.set(7, { file: sliceFile(), text: '识别出来的' })
     const reply = await h.send('POST', '/api/gsv/references', { characterId: character.id, sliceId: 7, text: '改过的' })
-    expect(reply.body).toMatchObject({ text: '改过的', language: 'ja' })
+    expect(reply.body).toMatchObject({ text: '改过的', language: 'ja', note: '参考 1' })
   })
 
   it('复制之后与数据集互不影响：原文件没了也能试听', async () => {

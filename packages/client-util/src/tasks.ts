@@ -190,6 +190,18 @@ export function taskEntryLabel(counts: TaskCounts): string {
   return '没有任务'
 }
 
+/** 还没被点开看过的失败任务编号。顶栏只给这些标红，看过的不再提醒。 */
+export function unseenFailedIds(tasks: ReadonlyArray<Pick<Task, 'id' | 'status'>>, seen: ReadonlySet<number>): number[] {
+  return tasks.filter((task) => task.status === 'failed' && !seen.has(task.id)).map((task) => task.id)
+}
+
+/** 把列表里的失败任务记成已看过；没有新的就原样返回，避免多画一次。 */
+export function markFailedSeen(seen: ReadonlySet<number>, tasks: ReadonlyArray<Pick<Task, 'id' | 'status'>>): ReadonlySet<number> {
+  const next = new Set(seen)
+  for (const task of tasks) if (task.status === 'failed') next.add(task.id)
+  return next.size === seen.size ? seen : next
+}
+
 /** 整个任务的完成比例（整数百分比）：已完成的步骤加正在做的那步的进度。排队中没有数据，为 null。 */
 export function taskOverallPercent(task: Task): number | null {
   if (task.status === 'queued' || !task.steps.length) return null

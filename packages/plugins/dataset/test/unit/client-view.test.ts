@@ -26,6 +26,8 @@ const dataset = (patch: Partial<Dataset> = {}): Dataset => ({
   pendingMaterialCount: 0,
   sliceCount: 0,
   keptSliceCount: 0,
+  flaggedSliceCount: 0,
+  reRecognizeSliceCount: 0,
   unreviewedCount: 0,
   totalDuration: 0,
   createdAt: '2026-01-01T00:00:00Z',

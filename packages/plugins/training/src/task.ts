@@ -28,6 +28,25 @@ interface Outputs {
 
 const outputsFile = (dir: string) => join(dir, 'outputs.json')
 
+/**
+ * 训练成功、模型登记好以后清掉这次训练留下的东西：
+ * 续训存档（logs_s1_*、logs_s2_*）、中间权重、训练配置和产物记录。
+ * 预处理特征和训练清单留着，以后重训还要用；失败或中途停下时不调用，续训要靠存档。
+ */
+export async function cleanupTrainingArtifacts(expDir: string): Promise<void> {
+  for (const entry of await readdir(expDir)) {
+    if (
+      entry.startsWith('logs_s1') ||
+      entry.startsWith('logs_s2') ||
+      entry === 'weights' ||
+      entry.startsWith('config_') ||
+      entry === 'outputs.json'
+    ) {
+      await rm(join(expDir, entry), { recursive: true, force: true })
+    }
+  }
+}
+
 function readOutputs(dir: string): Outputs {
   try {
     return JSON.parse(readFileSync(outputsFile(dir), 'utf8')) as Outputs
@@ -71,37 +90,35 @@ export function trainingTask(ctx: Context, store: TrainingStore): TaskTypeDefini
         return
       }
       if (step === 'register') {
-        if (training.modelId !== null) return
-        const { sovits, gpt } = readOutputs(expDir)
-        if (!sovits || !gpt) {
-          throw new AppError(500, ErrorCodes.taskFailed, '训练出的权重不在了，请重新训练', { expDir })
-        }
-        // 登记前让 GSV 认一遍：版本对得上，才保证登记出的模型能直接用于推理。
-        const { version } = await ctx.gsv.identifyWeights({ gptPath: gpt, sovitsPath: sovits })
-        if (version !== training.baseModel) {
-          throw new AppError(500, ErrorCodes.taskFailed, `训练出的权重是 ${version}，与底模 ${training.baseModel} 不符`, {
-            version,
-            baseModel: training.baseModel,
-          })
-        }
-        const model = await ctx.gsvModel.registerTrainedModel(training.characterId, {
-          name: training.modelName,
-          gptFile: gpt,
-          sovitsFile: sovits,
-          version: training.baseModel,
-          baseModel: training.baseModel,
-          trainingId: training.id,
-          datasetVersion: training.datasetVersion,
-          transfer: 'move',
-        })
-        store.setModel(training.id, model.id)
-        log(`已登记模型 ${model.id}：${model.name}（${model.version}）`)
-        // 模型登记好了，续训存档用不上了，删掉省空间（每次训练有好几 GB）。
-        for (const entry of await readdir(expDir)) {
-          if (entry.startsWith('logs_s1') || entry.startsWith('logs_s2')) {
-            await rm(join(expDir, entry), { recursive: true, force: true })
+        // 重试时模型可能已经登记好了：跳过登记，但清理再做一遍（清理是幂等的）。
+        if (training.modelId === null) {
+          const { sovits, gpt } = readOutputs(expDir)
+          if (!sovits || !gpt) {
+            throw new AppError(500, ErrorCodes.taskFailed, '训练出的权重不在了，请重新训练', { expDir })
           }
+          // 登记前让 GSV 认一遍：版本对得上，才保证登记出的模型能直接用于推理。
+          const { version } = await ctx.gsv.identifyWeights({ gptPath: gpt, sovitsPath: sovits })
+          if (version !== training.baseModel) {
+            throw new AppError(500, ErrorCodes.taskFailed, `训练出的权重是 ${version}，与底模 ${training.baseModel} 不符`, {
+              version,
+              baseModel: training.baseModel,
+            })
+          }
+          const model = await ctx.gsvModel.registerTrainedModel(training.characterId, {
+            name: training.modelName,
+            gptFile: gpt,
+            sovitsFile: sovits,
+            version: training.baseModel,
+            baseModel: training.baseModel,
+            trainingId: training.id,
+            datasetVersion: training.datasetVersion,
+            transfer: 'move',
+          })
+          store.setModel(training.id, model.id)
+          log(`已登记模型 ${model.id}：${model.name}（${model.version}）`)
         }
+        // 模型和权重已经在 GSV 模型插件里了，存档和中间文件不再需要，删掉省空间。
+        await cleanupTrainingArtifacts(expDir)
         return
       }
       throw new Error(`训练没有这一步：${step}`)

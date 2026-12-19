@@ -1,4 +1,5 @@
-// 试变声区：上传一段音频，用选好的模型变成这个角色的声音并试听。原来的 RVC 页的变声就是这个。
+// 试变声区：上传一段音频，用选好的模型变成这个角色的声音并试听。
+// 用哪个模型写成一行小字，点“换”才展开选择；参数面板保持折叠。
 // 点了模型表某一行的“试听”：换成那个模型；已经选好了音频就直接变声一遍，没选先提示上传。
 import { useEffect, useRef, useState } from 'react'
 import { isTaskActive, rvcPitchMethods, rvcPitchShiftRange, type RvcInference, type RvcModel } from '@cyrano/shared'
@@ -15,6 +16,7 @@ export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
   const [current, setCurrent] = useState<RvcInference | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [changing, setChanging] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const alive = useRef(true)
   useEffect(() => {
@@ -39,7 +41,14 @@ export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
   }, [models])
 
   const submit = async (useModel: number | null) => {
-    if (useModel === null || !file) return
+    if (useModel === null) {
+      setError('还没有可用的模型，先训练或导入一个。')
+      return
+    }
+    if (!file) {
+      setError('先上传一段音频，再用这个模型试变声。')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -77,13 +86,37 @@ export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
 
   return (
     <div className="engine-trial stack" data-testid="trial-rvc">
-      <div className="t">试变声</div>
       {!models.length ? (
         <p className="muted small" data-testid="rvc-trial-no-model">
           有了模型就能在这里试变声。
         </p>
       ) : (
         <>
+          <div className="char-pick-row">
+            <span className="muted small" data-testid="rvc-trial-choice">
+              模型：{chosen?.name ?? '未选'}
+            </span>
+            <button type="button" className="button button-quiet char-small" data-testid="rvc-trial-change" onClick={() => setChanging((value) => !value)}>
+              {changing ? '收起' : '换'}
+            </button>
+          </div>
+          {changing ? (
+            <div className="row-wrap" data-testid="rvc-trial-choose">
+              <select
+                className="input select"
+                data-testid="rvc-inference-model"
+                value={modelId ?? ''}
+                onChange={(event) => setModelId(Number(event.target.value))}
+              >
+                {models.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.name}
+                    {model.isDefault ? '（默认）' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <div className="row-wrap">
             <label className="button">
               上传一段音频
@@ -98,27 +131,8 @@ export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
             <span className="muted small" data-testid="rvc-inference-file-name">
               {file ? file.name : '还没有选音频'}
             </span>
-            <select
-              className="input select"
-              data-testid="rvc-inference-model"
-              value={modelId ?? ''}
-              onChange={(event) => setModelId(Number(event.target.value))}
-            >
-              {models.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.name}
-                  {model.isDefault ? '（默认）' : ''}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="button"
-              data-testid="rvc-inference-submit"
-              disabled={busy || modelId === null || !file || compute.blocked}
-              onClick={() => void submit(modelId)}
-            >
-              开始变声
+            <button type="button" className="button button-primary" data-testid="rvc-inference-submit" disabled={busy} onClick={() => void submit(modelId)}>
+              变声
             </button>
             <ComputeHintView hint={compute.hint} />
           </div>
@@ -166,9 +180,7 @@ export function RvcTrial({ character, revision, listen }: EngineAreaProps) {
           {error}
         </div>
       ) : null}
-      {current ? (
-        <Current key={current.id} record={current} onReuseShift={(value) => setPitchShift(String(value))} />
-      ) : null}
+      {current ? <Current key={current.id} record={current} onReuseShift={(value) => setPitchShift(String(value))} /> : null}
     </div>
   )
 }

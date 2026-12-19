@@ -96,7 +96,8 @@ export function registerRoutes(ctx: Context, store: TrainingStore): void {
     const dataset = ctx.dataset.getByCharacter(characterId)
     if (!dataset) throw AppError.notFound('数据集不存在', ErrorCodes.datasetNotFound)
     // 正在清洗时切片还在变，不能训练；别的训练排着不碍事（训练不改数据集）。
-    const busy = ctx.task.usersOf({ type: 'dataset', id: dataset.id }).filter((task) => task.type === 'preprocess')
+    // 清洗和重新识别都会改切片，等它们结束再训练；别的训练排着不碍事。
+    const busy = ctx.task.usersOf({ type: 'dataset', id: dataset.id }).filter((task) => task.type === 'preprocess' || task.type === 're-recognize')
     if (busy.length) {
       throw AppError.conflict('数据集正被任务使用，等任务结束或取消后再训练', ErrorCodes.resourceInUse, {
         resource: { type: 'dataset', id: dataset.id },

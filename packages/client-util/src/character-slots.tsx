@@ -4,25 +4,34 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { Service, type Context } from 'cordis'
 import type { Character } from '@cyrano/shared'
-import type { BlockReport } from './character-steps'
+import type { BlockReport, CharacterStepId } from './character-steps'
 
-/** 每个块都拿到的：当前角色，和“别的块改了数据”的信号。 */
+/** 两个引擎：GSV 管 TTS，RVC 管变声。 */
+export type EngineId = 'gsv' | 'rvc'
+
+/** 每个块都拿到的：当前角色、“别的块改了数据”的信号，以及切步骤、切试听模型的办法。 */
 export interface CharacterBlockContext {
   character: Character
   /** 任何块调用过 changed 就加一，块据此重新读自己的数据。 */
   revision: number
-  /** 这个块改了数据（上传、训练完成、删除……），让别的块和左边的列表重新读。 */
+  /** 这个块改了数据（上传、训练完成、删除……），让别的块和角色列表重新读。 */
   changed(): void
+  /** 切到另一步（例如模型这一块提示去校对）。 */
+  goTo(step: CharacterStepId): void
+  /** 点了模型表某一行的“试听”：模型这一步据此用这个引擎的模型试听。 */
+  requestListen(engine: EngineId, modelId: number): void
+  /** 这个引擎最近一次点了哪个模型试听；没有就是 null。 */
+  listenRequest(engine: EngineId): ListenRequest | null
 }
 
-/** 四步里的块：收起时也挂着，要报告状态，内容由角色页藏起来；只有展开才需要的重活（例如切片表）用 expanded 判断。 */
+/** 四步里的块：没选中时也挂着，要报告状态，内容由角色页藏起来；只有选中才需要的重活（例如切片表）用 expanded 判断。 */
 export interface StepBlockProps extends CharacterBlockContext {
   expanded: boolean
   /** 报告这一块的状态和摘要；没什么要说的（例如没有训练在跑）报告 null。 */
   report(report: BlockReport | null): void
 }
 
-/** 左边角色列表里小状态的一部分：报告一小段内容，没有就报告 null。 */
+/** 角色列表里小状态的一部分：报告一小段内容，没有就报告 null。 */
 export interface StatusPartProps {
   character: Character
   revision: number
@@ -35,7 +44,7 @@ export interface ListenRequest {
   nonce: number
 }
 
-/** 模型这一步里某个引擎那一块的几个位置：表头旁的按钮、表里的行、试用区。 */
+/** 模型这一步里某个引擎那一块的几个位置：表头旁的按钮、表里的行、试听区。 */
 export interface EngineAreaProps extends CharacterBlockContext {
   listen: ListenRequest | null
 }

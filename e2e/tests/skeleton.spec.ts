@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 
-test('前后端联调：外壳只有角色、配音、设置三项导航，首页进角色页；示例页面不在导航里，按地址仍可打开', async ({ page }) => {
+test('前后端联调：外壳只有配音、角色、设置三项导航，首页进配音页；示例页面不在导航里，按地址仍可打开', async ({ page }) => {
   await page.goto('/')
-  await expect(page).toHaveURL(/\/characters$/)
+  await expect(page).toHaveURL(/\/dubbings$/)
 
   await expect(page.getByRole('button', { name: 'Cyrano' })).toBeVisible()
-  await expect(page.locator('.nav .nav-link')).toHaveText(['角色', '配音', '设置'])
+  await expect(page.locator('.nav .nav-link')).toHaveText(['配音', '角色', '设置'])
   for (const id of ['demo', 'plugin-manager', 'environment', 'task', 'training', 'gsv-model', 'rvc', 'inference']) {
     await expect(page.getByTestId(`nav-${id}`)).toHaveCount(0)
   }
@@ -40,7 +40,7 @@ test('示例插件能在页面上开关，开关后接口和页面一起消失�
   })
 
   await page.goto('/demo')
-  await expect(page).toHaveURL(/\/characters$/)
+  await expect(page).toHaveURL(/\/dubbings$/)
   await expect(page.getByTestId('demo-note-list')).toHaveCount(0)
 
   await page.getByTestId('nav-settings').click()
@@ -62,8 +62,8 @@ test('设置页自己也是插件：关掉后导航里的设置和整页消失�
   await page.getByTestId('plugin-toggle-settings').click()
   await expect(page.getByTestId('nav-settings')).toHaveCount(0)
   // 当前页面没了，退到导航里的第一项。
-  await expect(page).toHaveURL(/\/characters$/)
-  await expect(page.locator('.nav .nav-link')).toHaveText(['角色', '配音'])
+  await expect(page).toHaveURL(/\/dubbings$/)
+  await expect(page.locator('.nav .nav-link')).toHaveText(['配音', '角色'])
   // 没有界面能再开它：要开回来只能走接口或改配置文件。
   const reopened = await page.request.patch('/api/plugins/settings', { data: { enabled: true } })
   expect(reopened.status()).toBe(200)

@@ -1,5 +1,5 @@
 import { expectTransferredWeights } from '../transfer'
-import { closeStep, createCharacter, openStep, restorePlugins, selectCharacter, selectedCharacterId } from '../character-page'
+import { createCharacter, openStep, restorePlugins, selectCharacter, selectedCharacterId } from '../character-page'
 import { expect, test, type Page } from '@playwright/test'
 
 // 新用户从空状态出发：在角色页上建角色 → 上传素材 → 清洗 → 校对 → 训练出 GSV 模型，并试听。
@@ -68,7 +68,7 @@ test('空状态建角色：角色页上只有素材一步可做，四步从上�
   await page.goto('/')
   await expect(page.getByTestId('character-empty')).toBeVisible()
   await createCharacter(page, '小明')
-  characterId = Number((await page.locator('[data-testid^="character-item-"].pick-active').getAttribute('data-testid'))!.replace('character-item-', ''))
+  characterId = await selectedCharacterId(page)
   await expect(page.getByTestId('nav-training')).toHaveCount(0)
   // 建角色时数据集一起建好：1.0.0，空的。
   await expect(page.getByTestId('step-material')).toHaveAttribute('data-expanded', 'true')
@@ -90,7 +90,7 @@ test('上传素材（音频和视频，一次上传算一次新增）、删素�
   // 新建 1.0.0，新增素材第二段加 1。
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.1.0')
   // 素材一收成摘要，清洗校对成了当前一步。
-  await expect(page.getByTestId('step-summary-material')).toContainText('2 段，共')
+  await expect(page.getByTestId('step-material')).toHaveAttribute('data-state', 'done')
 
   // 视频不要了：清洗前可以删素材，第三段加 1。
   const materials = (await api('GET', `/api/datasets/${datasetId}/materials`)).body
@@ -99,15 +99,12 @@ test('上传素材（音频和视频，一次上传算一次新增）、删素�
   await expect(page.getByTestId('dataset-summary')).toContainText('素材 1 份')
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.1.1')
 
-  await closeStep(page, 'material')
+  await openStep(page, 'clean')
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-expanded', 'true')
-  for (const id of ['separate', 'dereverb', 'slice', 'asr']) {
-    await expect(page.getByTestId(`step-${id}`)).toBeVisible()
-    await expect(page.getByTestId(`step-state-${id}`)).toHaveText('未开始')
-  }
-  await expect(page.getByTestId('step-skip-dereverb')).toBeVisible()
-  await expect(page.getByTestId('step-skip-slice')).toHaveCount(0)
+  // 还没开始清洗：不显示四张流程卡片，只留开始按钮和导入入口。
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
+  await expect(page.getByTestId('preprocess-start')).toBeVisible()
   // 素材整体更换、新增、删除都在素材这一步里。
   await openStep(page, 'material')
   await expect(page.getByTestId('material-replace')).toBeAttached()
@@ -122,9 +119,10 @@ test('清洗：各步状态、任务进度就地显示，做完得到没校对�
   await expect(page.getByTestId('dataset-summary')).toContainText('3 段没校对')
   const task = (await api('GET', `/api/tasks/${taskId}`)).body
   expect(task.steps.map((step: { id: string }) => step.id)).toEqual(['separate', 'dereverb', 'slice', 'asr'])
-  // 四步都完成；这一步成了“进行中”（还有切片没校对），摘要写数量。
-  for (const id of ['separate', 'dereverb', 'slice', 'asr']) await expect(page.getByTestId(`step-state-${id}`)).toHaveText('完成')
-  await expect(page.getByTestId('step-summary-clean')).toContainText('3 条切片，3 条没校对')
+  // 清洗完成后流程卡片收起；这一步成了“进行中”（还有切片没校对）。
+  await expect.poll(async () => (await api('GET', `/api/tasks/${taskId}`)).body.status).toBe('succeeded')
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
+  await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('slices-total')).toContainText('共 3 段')
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.1.1')
   const slices = (await api('GET', `/api/datasets/${datasetId}/slices`)).body.items
@@ -139,7 +137,7 @@ test('校对：改识别文本、按切片批量剔除别的角色、按质检�
   await expect(page.getByTestId('review-error')).toContainText('文本为空')
 
   await page.getByTestId(`slice-text-${slices[1].id}`).fill('补上的第二句话')
-  await page.getByTestId(`slice-save-${slices[1].id}`).click()
+  await page.getByTestId(`slice-text-${slices[1].id}`).press('Tab')
   await expect(page.getByTestId(`slice-hints-${slices[1].id}`)).not.toContainText('文本为空')
 
   await page.getByTestId(`slice-exclude-${slices[2].id}`).click()
@@ -161,26 +159,28 @@ test('校对：改识别文本、按切片批量剔除别的角色、按质检�
 
   await page.getByTestId('review-complete').click()
   await expect(page.getByTestId('dataset-summary')).toContainText('0 段没校对')
-  // 校对完，清洗校对这一步收成摘要，当前一步移到模型。
+  // 校对完，当前一步移到参考音频。
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'done')
-  await expect(page.getByTestId('step-summary-clean')).toHaveText('清洗完成：3 条切片，已校对 2 条')
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-expanded', 'false')
-  await expect(page.getByTestId('step-model')).toHaveAttribute('data-expanded', 'true')
+  await expect(page.getByTestId('step-reference')).toHaveAttribute('data-expanded', 'true')
   // 校对不改版本号。
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.1.1')
   const done = (await api('GET', `/api/datasets/${datasetId}/slices?excluded=false`)).body.items
   expect(done.map((item: { text: string }) => item.text)).toEqual(['第一句话说得很好', '补上的第二句话'])
 })
 
-test('已校对的切片登记为参考音频：模型有了之后参考音频这一步里能看到', async ({ page }) => {
+test('已校对的切片登记为参考音频：到参考音频这一步里从切片里挑', async ({ page }) => {
   await openCharacter(page)
-  await openStep(page, 'clean')
-  const [first] = (await api('GET', `/api/datasets/${datasetId}/slices`)).body.items
-  await page.getByTestId(`slice-reference-${first.id}`).click()
-  await expect(page.getByTestId('slices-notice')).toContainText('已登记为参考音频')
+  await openStep(page, 'reference')
+  const [first] = (await api('GET', `/api/datasets/${datasetId}/slices?reviewed=true&excluded=false`)).body.items
+  await page.getByTestId('reference-pick-open').click()
+  await expect(page.getByTestId(`reference-pick-${first.id}`)).toContainText(first.text)
+  await page.getByTestId(`reference-use-${first.id}`).click()
+  await expect(page.getByTestId('reference-pick-dialog')).toHaveCount(0)
+  await expect(page.getByTestId('reference-count')).toHaveText('共 1 条')
   const references = (await api('GET', `/api/gsv/references?characterId=${characterId}`)).body
   expect(references).toEqual([expect.objectContaining({ source: 'slice', sliceId: first.id, text: first.text })])
-  await closeStep(page, 'clean')
+  await expect(page.getByTestId('step-reference')).toHaveAttribute('data-state', 'done')
 })
 
 /** 在角色页的模型步骤里发起一次 GSV 训练，等到成功、模型登记进表，返回训练记录。 */
@@ -227,19 +227,15 @@ test('训练中：模型表里多一行显示进度，摘要和角色列表写�
   await expect(row).toBeVisible()
   await expect(row).toContainText('慢一点的')
   await expect(page.getByTestId(`task-${training.taskId}`)).toBeVisible()
-  await expect(page.getByTestId('step-summary-model')).toContainText('训练中 1 个')
-  await expect(page.getByTestId(`character-status-${characterId}`)).toContainText('训练中')
-  // 做完：行没了，模型表里有了这个模型，摘要和列表里不再写训练中。
+  await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'active')
+  // 做完：行没了，模型表里有了这个模型。
   await expect.poll(async () => (await api('GET', `/api/gsv/trainings/${training.id}`)).body.modelId, { timeout: 30_000 }).not.toBeNull()
   await expect(row).toHaveCount(0)
   await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'done')
-  // 训练做完时用户正看着模型这一步：保持展开，不随“只展开当前一步”收起。
+  // 训练做完时用户正看着模型这一步：保持显示，不跟着当前一步跳走。
   await expect(page.getByTestId('step-model')).toHaveAttribute('data-expanded', 'true')
-  await expect(page.getByTestId('step-summary-model')).not.toContainText('训练中')
-  await expect(page.getByTestId(`character-status-${characterId}`)).not.toContainText('训练中')
-  await expect(page.getByTestId(`character-status-${characterId}`)).toContainText('TTS')
   await control('/fake', { epochMs: 30 })
-  // 刷新后再按规则收起：做完的模型这一步收成一行摘要。
+  // 重新进来：都做完了，默认回到第一步，模型这一步不展开。
   await openCharacter(page)
   await expect(page.getByTestId('step-model')).toHaveAttribute('data-expanded', 'false')
 })
@@ -248,6 +244,7 @@ test('训练中：模型表里多一行显示进度，摘要和角色列表写�
 async function synthesizeWith(page: Page, modelId: number) {
   await openCharacter(page)
   await openStep(page, 'model')
+  await page.getByTestId('trial-change').click()
   await page.getByTestId('trial-model').selectOption(String(modelId))
   await page.getByTestId('trial-text').fill('用新训练的模型说话。')
   await page.getByTestId('trial-submit').click()
@@ -317,10 +314,11 @@ test('训练之后加新素材：版本号第二段加 1，只清洗新素材，
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.2.0')
   await expect(page.getByTestId('slices-total')).toContainText('共 5 段')
 
-  // 新切片还没校对：训练按钮灰着并写明原因。
+  // 新切片还没校对：训练按钮照样能点，点了在卡片里写明缺什么，并给去校对的入口。
   await openStep(page, 'model')
-  await expect(page.getByTestId('train-gsv-open')).toBeDisabled()
-  await expect(page.getByTestId('train-gsv-open')).toHaveAttribute('title', '还有 2 条切片没校对')
+  await page.getByTestId('train-gsv-open').click()
+  await expect(page.getByTestId('train-gsv-blocker')).toContainText('还有 2 条切片没校对')
+  await expect(page.getByTestId('train-gsv-go-clean')).toBeVisible()
   // 旧模型旁标出“基于 1.1.1，当前 1.2.0”。
   for (const model of oldModels) {
     await expect(page.getByTestId(`gsv-model-dataset-version-${model.id}`)).toHaveText('基于 1.1.1，当前 1.2.0')
@@ -363,8 +361,7 @@ test('关掉去混响插件：流水线里没有这一步；开回来又有了',
   const sliceCount = (await api('GET', `/api/datasets/${datasetId}`)).body.sliceCount
   await page.getByTestId('material-upload').setInputFiles(fixtures.second)
   await expect(page.getByTestId('dataset-summary')).toContainText('1 份没清洗')
-  await expect(page.getByTestId('step-separate')).toBeVisible()
-  await expect(page.getByTestId('step-dereverb')).toHaveCount(0)
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
 
   const before = (await control('/calls')).length
   await page.getByTestId('preprocess-start').click()
@@ -381,21 +378,23 @@ test('关掉去混响插件：流水线里没有这一步；开回来又有了',
   await openCharacter(page)
   await openStep(page, 'material')
   await page.getByTestId('material-upload').setInputFiles(fixtures.second)
-  await expect(page.getByTestId('step-dereverb')).toBeVisible()
+  await expect(page.getByTestId('dataset-summary')).toContainText('1 份没清洗')
+  const returned = (await api('GET', '/api/preprocess/steps')).body as Array<{ id: string }>
+  expect(returned.map((step) => step.id)).toContain('dereverb')
 })
 
-test('跳过去混响：勾上“跳过”，这次清洗的任务里没有这一步，那一步标已跳过', async ({ page }) => {
+test('重新打开去混响后清洗：任务里有这一步，完成后流程卡片收起', async ({ page }) => {
   await openCharacter(page)
-  // 上一个测试已经传了一份没清洗的素材，清洗校对里还留着流水线。
+  // 上一个测试已经传了一份没清洗的素材。
   await expect(page.getByTestId('dataset-summary')).toContainText('1 份没清洗')
-  await page.getByTestId('step-skip-dereverb').check()
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
   await page.getByTestId('preprocess-start').click()
   await expect(page.getByTestId('dataset-summary')).toContainText('（0 份没清洗）')
   const { taskId } = await currentDataset()
+  await expect.poll(async () => (await api('GET', `/api/tasks/${taskId}`)).body.status).toBe('succeeded')
   const task = (await api('GET', `/api/tasks/${taskId}`)).body
-  expect(task.steps.map((step: { id: string }) => step.id)).toEqual(['separate', 'slice', 'asr'])
-  await expect(page.getByTestId('step-state-dereverb')).toHaveText('已跳过')
-  await expect(page.getByTestId('step-state-separate')).toHaveText('完成')
+  expect(task.steps.map((step: { id: string }) => step.id)).toEqual(['separate', 'dereverb', 'slice', 'asr'])
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
 })
 
 test('清洗出错：这一步变红，写清是哪一步、出了什么错；已完成的步骤不重跑，重试只做没做完的', async ({ page }) => {
@@ -407,7 +406,7 @@ test('清洗出错：这一步变红，写清是哪一步、出了什么错；�
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-expanded', 'true')
   const taskId = await startedTaskId(page, (await currentDataset()).taskId)
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'error')
-  await expect(page.getByTestId('step-summary-clean')).toHaveText('清洗出错')
+  await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'error')
   // 各步状态：前两步完成，切片失败，识别还没开始。
   await expect(page.getByTestId('step-state-separate')).toHaveText('完成')
   await expect(page.getByTestId('step-state-dereverb')).toHaveText('完成')
@@ -427,8 +426,8 @@ test('清洗出错：这一步变红，写清是哪一步、出了什么错；�
   await control('/fake', { failScript: null })
   const before = await control('/calls')
   await page.getByTestId(`task-retry-${taskId}`).click()
-  await expect(page.getByTestId('step-state-slice')).toHaveText('完成')
-  await expect(page.getByTestId('step-state-asr')).toHaveText('完成')
+  await expect.poll(async () => (await api('GET', `/api/tasks/${taskId}`)).body.status).toBe('succeeded')
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
   const scripts = (await control('/calls')).slice(before.length)
   expect(scripts).not.toContain('separate.py')
   expect(scripts).not.toContain('dereverb.py')
@@ -477,8 +476,8 @@ test('清洗中途对某个文件出错：红字写明哪一步哪个文件，�
   await control('/fake', { failFiles: null })
   const before = (await control('/calls?inputs')).length
   await page.getByTestId(`task-retry-${taskId}`).click()
-  await expect(page.getByTestId('step-state-asr')).toHaveText('完成')
-  await expect(page.getByTestId('step-state-dereverb')).toHaveText('完成')
+  await expect.poll(async () => (await api('GET', `/api/tasks/${taskId}`)).body.status).toBe('succeeded')
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
   const ran = (await control('/calls?inputs')).slice(before) as Array<{ script: string; inputs: string[] }>
   expect(ran.map((call) => call.script)).toEqual(['dereverb.py', 'slice.py', 'slice.py', 'asr.py'])
   expect(ran[0]!.inputs).toEqual([`${secondId}.wav`])
@@ -495,9 +494,9 @@ test('清洗出错后跳过去混响：这一步从任务里去掉、标已跳�
   await control('/fake', { failFiles: null })
   const before = (await control('/calls')).length
   await page.getByTestId('preprocess-skip-step').click()
-  await expect(page.getByTestId('step-state-asr')).toHaveText('完成')
-  await expect(page.getByTestId('step-state-dereverb')).toHaveText('已跳过')
   const { taskId } = (await api('GET', `/api/datasets/${dataset}`)).body
+  await expect.poll(async () => (await api('GET', `/api/tasks/${taskId}`)).body.status).toBe('succeeded')
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
   const task = (await api('GET', `/api/tasks/${taskId}`)).body
   expect(task.steps.map((step: { id: string }) => step.id)).toEqual(['separate', 'slice', 'asr'])
   expect((await control('/calls')).slice(before)).toEqual(['slice.py', 'slice.py', 'asr.py'])
@@ -525,7 +524,8 @@ test('清洗弄错一次（显存不够）：出错处写明哪一步哪个文�
 
   await control('/fake', { failScript: null, failMessage: null })
   await page.getByTestId(`task-retry-${taskId}`).click()
-  await expect(page.getByTestId('step-state-asr')).toHaveText('完成')
+  await expect.poll(async () => (await api('GET', `/api/tasks/${taskId}`)).body.status).toBe('succeeded')
+  await expect(page.getByTestId('preprocess-steps')).toHaveCount(0)
 })
 
 test('训练弄错一次（磁盘满）：模型表里训练那一行写明原因和下一步，原文在看日志里；排除后可以重试做完', async ({ page }) => {
@@ -579,7 +579,7 @@ test('导入已清洗好的音频（给 TTS 用）：先列出文件再确认；
   // 版本号第二段加 1；只识别，没有去背景音、去混响、切片；导入的两份一次识别完。
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.1.0')
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'active')
-  await expect(page.getByTestId('step-summary-clean')).toContainText('2 条切片，2 条没校对')
+  await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'active')
   expect((await control('/calls')).slice(before)).toEqual(['asr.py'])
   const slices = (await api('GET', `/api/datasets/${dataset.id}/slices`)).body.items
   expect(slices.map((slice: { text: string; reviewed: boolean }) => [slice.text, slice.reviewed])).toEqual([
@@ -593,8 +593,8 @@ test('导入已清洗好的音频（给 TTS 用）：先列出文件再确认；
   await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'active')
   await openStep(page, 'model')
   await expect(page.getByTestId('train-rvc-open')).toBeEnabled()
-  await expect(page.getByTestId('train-gsv-open')).toBeDisabled()
-  await expect(page.getByTestId('train-gsv-open')).toHaveAttribute('title', /没校对/)
+  await page.getByTestId('train-gsv-open').click()
+  await expect(page.getByTestId('train-gsv-blocker')).toContainText(/没校对/)
   await openStep(page, 'clean')
   await page.getByTestId('review-complete').click()
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'done')
@@ -689,7 +689,7 @@ test('不清洗，直接用这些素材（给变声用）：素材变成已校�
   await expect(dialog).toHaveCount(0)
 
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.2.0')
-  await expect(page.getByTestId('step-summary-clean')).toContainText('清洗完成：2 条切片，已校对 2 条')
+  await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'done')
   expect((await control('/calls')).slice(before)).toEqual([])
   // 素材都已清洗：入口和开始清洗都没了。
   await expect(page.getByTestId('use-direct-entry')).toHaveCount(0)
@@ -714,7 +714,7 @@ test('不清洗，直接用这些素材（给 TTS 用）：只做识别，之后
   await page.getByTestId('use-direct-open').click()
   await page.getByTestId('use-direct-confirm').click()
   await expect(page.getByTestId('use-direct-dialog')).toHaveCount(0)
-  await expect(page.getByTestId('step-summary-clean')).toContainText('2 条切片，2 条没校对')
+  await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('dataset-version')).toHaveText('版本 1.2.0')
   expect((await control('/calls')).slice(before)).toEqual(['asr.py'])
   await openStep(page, 'clean')
@@ -795,9 +795,10 @@ test('删训练记录：已登记的模型保留；删数据集：训练出的�
   expect((await api('GET', `/api/gsv/models?characterId=${characterId}`)).body).toHaveLength(modelCount)
   // 剩下的模型仍标着训练时的版本号；现在数据集是 2.0.0。
   await expect(page.getByTestId(`gsv-model-dataset-version-${models[0].id}`)).toContainText('当前 2.0.0')
-  // 数据集空了：清洗校对回到还不能做，训练按钮灰着。
+  // 数据集空了：清洗校对回到还不能做，训练按钮点了会写明缺什么。
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'blocked')
-  await expect(page.getByTestId('train-gsv-open')).toBeDisabled()
+  await page.getByTestId('train-gsv-open').click()
+  await expect(page.getByTestId('train-gsv-blocker')).toContainText('清洗校对完成后可训练')
 })
 
 test('整体更换素材：清空全部素材和切片，换成新的，版本号第一段加 1', async ({ page }) => {

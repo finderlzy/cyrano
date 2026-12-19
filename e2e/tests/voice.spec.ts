@@ -101,6 +101,8 @@ test('新建变声配音：选“视频，里面有我念的台词”和角色�
   expect(list[0]).toMatchObject({ kind: 'voice', material: 'video-voice' })
   const all = await lines()
   expect(all.map((line) => line.text)).toEqual(['识别的第一句', '识别的第二句', '识别的第三句'])
+  // 编辑页不显示工程列表；回列表页看卡片图标。
+  await page.getByTestId('dubbing-back').click()
   await expect(page.getByTestId(`dubbing-item-icon-${projectId}`)).toHaveAttribute('data-icon', 'video')
 })
 
@@ -123,9 +125,9 @@ test('还没选变声模型：句子写“不能生成”和原因；在“更�
 test('生成所有需要重新生成的：整条音轨变声一次，三句都已生成', async ({ page }) => {
   const before = (await control('/convert-calls')).count as number
   await page.goto(`/dubbings?id=${projectId}`)
-  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成所有需要重新生成的（3 句）')
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成剩下的 3 句')
   await page.getByTestId('dubbing-regenerate').click()
-  await expect(page.getByTestId('stat-ready')).toHaveText('3', { timeout: 30_000 })
+  await expect(page.getByTestId('dubbing-progress-summary')).toContainText('已生成 3 / 3', { timeout: 30_000 })
   expect((await control('/convert-calls')).count).toBe(before + 1)
   await page.getByTestId('dubbing-change').click()
   await expect(page.getByTestId('rvc-conversion-summary')).toContainText('变调 4')
@@ -150,7 +152,7 @@ test('改变调后各句写“需要重新生成”，页面提示；改字幕�
 
   const before = (await control('/convert-calls')).count as number
   await page.getByTestId('dubbing-regenerate').click()
-  await expect(page.getByTestId('stat-ready')).toHaveText('3', { timeout: 30_000 })
+  await expect(page.getByTestId('dubbing-progress-summary')).toContainText('已生成 3 / 3', { timeout: 30_000 })
   expect((await control('/convert-calls')).count).toBe(before + 1)
   await expect(page.getByTestId('rvc-conversion-summary')).toContainText('变调 -2')
 })
@@ -182,9 +184,9 @@ test('换掉其中几句：第二句换成 TTS，第三句静音；变声的句�
   await expect(page.getByTestId(`line-status-${third!.id}`)).toContainText('无需生成')
   await expect(page.getByTestId(`line-voice-${third!.id}`)).toContainText('静音')
   expect((await lines()).map((line) => line.state)).toEqual(['ready', 'ready', 'silent'])
-  await expect(page.getByTestId('stat-voice-convert')).toHaveText('1')
-  await expect(page.getByTestId('stat-voice-tts')).toHaveText('1')
-  await expect(page.getByTestId('stat-voice-silent')).toHaveText('1')
+  await expect(page.getByTestId(`line-voice-${first!.id}`)).toContainText('变声')
+  await expect(page.getByTestId(`line-voice-${second!.id}`)).toContainText('TTS')
+  await expect(page.getByTestId(`line-voice-${third!.id}`)).toContainText('静音')
 })
 
 test('导出成片、配音音轨和字幕，三个都能下载', async ({ page }) => {
@@ -239,16 +241,19 @@ test('一段我念的音频：页面上新建，自动识别，整条音轨变�
   await expect(page.getByTestId('lines-total')).toContainText('3 句', { timeout: 30_000 })
 
   const audioProject = ((await api('GET', '/api/dubbings')).body as Array<{ id: number; material: string }>).find((item) => item.material === 'audio')!
+  // 编辑页不显示工程列表；回列表页看卡片图标，再点回编辑页。
+  await page.getByTestId('dubbing-back').click()
   await expect(page.getByTestId(`dubbing-item-icon-${audioProject.id}`)).toHaveAttribute('data-icon', 'audio')
-  // 没有画面：左栏是波形，主按钮是“导出音频”。
+  await page.getByTestId(`dubbing-item-${audioProject.id}`).click()
+  // 没有画面：左上角是波形，主按钮是“导出音频”。
   await expect(page.getByTestId('dubbing-waveform')).toBeVisible()
   await expect(page.getByTestId('dubbing-video')).toHaveCount(0)
   await expect(page.getByTestId('export-primary')).toHaveText('导出音频')
   await expect(page.getByTestId('dubbing-default-voice').getByTestId('voice-mark-conversion')).toBeVisible()
 
-  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成所有需要重新生成的（3 句）')
+  await expect(page.getByTestId('dubbing-regenerate')).toHaveText('生成剩下的 3 句')
   await page.getByTestId('dubbing-regenerate').click()
-  await expect(page.getByTestId('stat-ready')).toHaveText('3', { timeout: 30_000 })
+  await expect(page.getByTestId('dubbing-progress-summary')).toContainText('已生成 3 / 3', { timeout: 30_000 })
   const detail = (await api('GET', `/api/dubbings/${audioProject.id}`)).body
   expect(detail).toMatchObject({ readyLineCount: 3, regenerateCount: 0, hasVideo: false })
 
@@ -281,8 +286,11 @@ test('一篇文稿：页面上新建，按句拆开、TTS 一句接一句排好�
   await expect(page.getByTestId('dubbing-title')).toHaveText('朗读稿')
 
   const scriptProject = ((await api('GET', '/api/dubbings')).body as Array<{ id: number; material: string }>).find((item) => item.material === 'script')!
+  // 编辑页不显示工程列表；回列表页看卡片图标，再点回编辑页。
+  await page.getByTestId('dubbing-back').click()
   await expect(page.getByTestId(`dubbing-item-icon-${scriptProject.id}`)).toHaveAttribute('data-icon', 'script')
-  // 没有画面也没有波形：左栏是文稿原文；声音只有 TTS 和静音。
+  await page.getByTestId(`dubbing-item-${scriptProject.id}`).click()
+  // 没有画面也没有波形：左上角是文稿原文；声音只有 TTS 和静音。
   await expect(page.getByTestId('dubbing-script')).toContainText('清晨的雨还没有停')
   await expect(page.getByTestId('dubbing-video')).toHaveCount(0)
   await expect(page.getByTestId('export-primary')).toHaveText('导出音频')
@@ -293,7 +301,7 @@ test('一篇文稿：页面上新建，按句拆开、TTS 一句接一句排好�
   await expect(page.getByTestId(`line-time-${initial[1]!.id}`)).toContainText('约')
 
   await page.getByTestId('dubbing-regenerate').click()
-  await expect(page.getByTestId('stat-ready')).toHaveText('3', { timeout: 30_000 })
+  await expect(page.getByTestId('dubbing-progress-summary')).toContainText('已生成 3 / 3', { timeout: 30_000 })
   const lines = await read()
   // 替身每句合成 2 秒，句间留 0.3 秒。
   expect(lines.map((line) => [line.start, line.end, line.state])).toEqual([

@@ -45,15 +45,15 @@ async function openTasks(page: Page) {
 
 test('没有单独的任务页，导航里没有任务；顶栏入口一开始写“没有任务”，浮层是空的', async ({ page }) => {
   await page.goto('/')
-  await expect(page).toHaveURL(/\/characters$/)
-  await expect(page.locator('.nav .nav-link')).toHaveText(['角色', '配音', '设置'])
+  await expect(page).toHaveURL(/\/dubbings$/)
+  await expect(page.locator('.nav .nav-link')).toHaveText(['配音', '角色', '设置'])
   await expect(page.getByTestId('nav-task')).toHaveCount(0)
   await expect(page.getByTestId('task-entry-label')).toHaveText('没有任务')
   await openTasks(page)
   await expect(page.getByTestId('task-list')).toContainText('没有任务')
   // 原来的任务页地址不再存在，退回导航第一项。
   await page.goto('/tasks')
-  await expect(page).toHaveURL(/\/characters$/)
+  await expect(page).toHaveURL(/\/dubbings$/)
 })
 
 test('显卡互斥：一次只跑一个，后面的排队；入口数字和浮层里的进度随轮询自己刷新；取消运行中的，下一个接着跑', async ({ page }) => {
@@ -89,6 +89,9 @@ test('失败后在浮层里重试：入口提示出错，从失败的那步接�
   await expect(page.getByTestId('task-entry-label')).toHaveText('出错 1', { timeout: 15_000 })
   await expect(page.getByTestId('task-entry-failed')).toBeVisible()
   await openTasks(page)
+  // 点开看过之后不再标红，数字也收起来。
+  await expect(page.getByTestId('task-entry-failed')).toHaveCount(0)
+  await expect(page.getByTestId('task-entry-label')).toHaveText('任务')
   await expect(status(page, id)).toHaveText('失败')
   // 认不出原因的错误：写“出了未知错误”，给看日志和重试，不直接贴异常原文。
   await expect(page.getByTestId(`task-error-${id}`)).toContainText('干活出了未知错误')
@@ -134,7 +137,7 @@ test('任务属于哪个角色：浮层里写着角色名，点它跳回角色�
   await expect(page).toHaveURL(new RegExp(`/characters\\?id=${character.id}$`))
   await expect(page.getByTestId('task-popover')).toHaveCount(0)
   await expect(page.getByTestId('character-title')).toHaveText('伊吕波')
-  await expect(page.locator('.pick-active')).toContainText('伊吕波')
+  await expect(page.getByTestId('character-language-tag')).toContainText('日语')
 
   await openTasks(page)
   await page.getByTestId(`task-cancel-${id}`).click()

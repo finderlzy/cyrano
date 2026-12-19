@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { closeStep, createCharacter, openStep, restorePlugins, selectCharacter, selectedCharacterId } from '../character-page'
+import { createCharacter, openStep, restorePlugins, selectCharacter, selectedCharacterId } from '../character-page'
 
 // 角色与 GSV 模型的端到端：在角色页上增删角色，按四步导入 GSV 模型、登记参考音频。
 // 一切都从页面操作；只有页面做不了的事（造文件、查磁盘、冒充推理和数据集）才经控制口。
@@ -64,13 +64,11 @@ test('角色页在导航里，一开始没有角色：显示空状态，引导�
   await expect(page.getByTestId('character-empty')).toBeVisible()
 })
 
-test('新建角色：左边列表里带小状态“未完成”；修改名字、语言、备注', async ({ page }) => {
+test('新建角色：详情页顶栏有名字和语言；修改名字、语言、备注；回到列表卡片上带小状态“未完成”', async ({ page }) => {
   await page.goto('/characters')
   await createCharacter(page, '小明')
-  await expect(page.getByTestId('character-total')).toHaveText('共 1 个')
-  await expect(page.getByTestId('character-list')).toContainText('小明')
   const id = await selectedCharacterId(page)
-  await expect(page.getByTestId(`character-status-${id}`)).toHaveText('未完成')
+  await expect(page.getByTestId('character-title')).toHaveText('小明')
   await expect(page.getByTestId('character-language-tag')).toHaveText('素材语言：中文')
 
   await page.getByTestId('character-edit').click()
@@ -78,8 +76,16 @@ test('新建角色：左边列表里带小状态“未完成”；修改名字�
   await page.getByTestId('character-language').selectOption({ label: '日语' })
   await page.getByTestId('character-note').fill('番剧角色')
   await page.getByTestId('character-save').click()
-  await expect(page.getByTestId('character-list')).toContainText('小明二号')
+  await expect(page.getByTestId('character-title')).toHaveText('小明二号')
   await expect(page.getByTestId('character-language-tag')).toHaveText('素材语言：日语')
+
+  // 回列表：卡片上写着名字、素材语言和“未完成”。
+  await page.getByTestId('character-back').click()
+  await expect(page).toHaveURL(/\/characters$/)
+  const card = page.getByTestId(`character-card-${id}`)
+  await expect(card).toContainText('小明二号')
+  await expect(card).toContainText('日语')
+  await expect(page.getByTestId(`character-status-${id}`)).toHaveText('未完成')
 
   // 刷新后仍在，说明真的存进了后端。
   await page.reload()
@@ -89,23 +95,24 @@ test('新建角色：左边列表里带小状态“未完成”；修改名字�
   await expect(page.getByTestId('character-language')).toHaveValue('ja')
 })
 
-test('四步：新角色只展开素材；清洗校对、模型、参考音频灰着并写明前提', async ({ page }) => {
+test('四步：顺序是素材、清洗校对、参考音频、模型；新角色只显示素材，其余灰着但能点开看原因', async ({ page }) => {
   await openCharacter(page, '小明二号')
   const steps = page.getByTestId('character-steps')
-  await expect(steps.locator('li.cstep:not([hidden]) h3')).toHaveText(['素材', '清洗校对', '模型', '参考音频'])
+  await expect(steps.locator('.char-step-title')).toHaveText(['素材', '清洗校对', '参考音频', '模型'])
   await expect(page.getByTestId('step-material')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('step-material')).toHaveAttribute('data-expanded', 'true')
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'blocked')
-  await expect(page.getByTestId('step-hint-clean')).toHaveText('先上传素材')
-  await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'blocked')
-  await expect(page.getByTestId('step-hint-model')).toContainText('清洗出切片后可训练')
   await expect(page.getByTestId('step-reference')).toHaveAttribute('data-state', 'blocked')
-  await expect(page.getByTestId('step-hint-reference')).toHaveText('有了 GSV 模型后登记')
-  // 还不能做的灰着、不能展开；模型这一步例外，可以先导入已有的模型。
-  await expect(page.getByTestId('step-toggle-clean')).toHaveCount(0)
-  await expect(page.getByTestId('step-toggle-reference')).toHaveCount(0)
-  await expect(page.getByTestId('step-toggle-model')).toBeVisible()
-  await expect(page.getByTestId('step-model')).toHaveAttribute('data-expanded', 'false')
+  await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'blocked')
+  // 只显示选中的那一步；点还不能做的步骤，也能点开并写明为什么。
+  await expect(page.getByTestId('step-body-clean')).toBeHidden()
+  await page.getByTestId('step-toggle-clean').click()
+  await expect(page.getByTestId('step-body-clean')).toBeVisible()
+  await expect(page.getByTestId('step-hint-clean')).toHaveText('先上传素材')
+  await page.getByTestId('step-toggle-reference').click()
+  await expect(page.getByTestId('step-hint-reference')).toContainText('直接上传')
+  await page.getByTestId('step-toggle-model').click()
+  await expect(page.getByTestId('step-hint-model')).toContainText('清洗出切片后可训练')
 })
 
 test('模型这一步：GSV 和 RVC 各一块并排，标题是引擎名加类别标记；变声块没有时也能导入', async ({ page }) => {
@@ -113,15 +120,16 @@ test('模型这一步：GSV 和 RVC 各一块并排，标题是引擎名加类�
   await openStep(page, 'model')
   await expect(page.getByTestId('gsv-block').locator('h4')).toContainText('GSV')
   await expect(page.getByTestId('gsv-block').getByTestId('voice-mark-tts')).toHaveText('TTS')
+  await expect(page.getByTestId('gsv-block')).toContainText('打字就能说话')
   await expect(page.getByTestId('rvc-block').locator('h4')).toContainText('RVC')
   await expect(page.getByTestId('rvc-block').getByTestId('voice-mark-conversion')).toHaveText('变声')
+  await expect(page.getByTestId('rvc-block')).toContainText('把你的声音变成它')
   const [gsv, rvc] = await Promise.all([page.getByTestId('gsv-block').boundingBox(), page.getByTestId('rvc-block').boundingBox()])
   // 并排：同一行，RVC 在 GSV 右边。
   expect(Math.abs(gsv!.y - rvc!.y)).toBeLessThan(2)
   expect(rvc!.x).toBeGreaterThan(gsv!.x)
   await expect(page.getByTestId('gsv-model-empty')).toBeVisible()
   await expect(page.getByTestId('rvc-model-empty')).toBeVisible()
-  await closeStep(page, 'model')
 })
 
 test('导入模型：先列出选中的文件，确认后才导入；版本自动识别，版本不对的给出提示；第一个自动成为默认', async ({ page }) => {
@@ -174,14 +182,13 @@ test('导入模型：先列出选中的文件，确认后才导入；版本自�
   await expect(page.getByTestId(`gsv-model-${both[1].id}`)).toContainText('v2ProPlus')
   await expect(page.getByTestId(`gsv-model-default-${both[1].id}`)).toHaveCount(0)
 
-  // 一导入模型，这一步和角色列表里的小状态都跟着变；参考音频这一步变成可以做。
-  await closeStep(page, 'model')
+  // 一导入模型，这一步就成了已完成；参考音频还要等清洗出切片并校对，仍灰着。
   await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'done')
-  await expect(page.getByTestId('step-summary-model')).toContainText('TTS')
-  await expect(page.getByTestId('step-summary-model')).toContainText('2 个')
+  await expect(page.getByTestId('step-reference')).toHaveAttribute('data-state', 'blocked')
+  // 回列表，小状态写着 TTS 模型数。
+  await page.getByTestId('character-back').click()
   await expect(page.getByTestId(`character-status-${id}`)).toContainText('TTS')
   await expect(page.getByTestId(`character-status-${id}`)).toContainText('2')
-  await expect(page.getByTestId('step-reference')).toHaveAttribute('data-state', 'active')
 })
 
 test('模型表：改名、设为默认、取消默认；默认标记只在一个模型上', async ({ page }) => {
@@ -216,6 +223,7 @@ test('登记参考音频：时长和文本不合要求时给出后端的提示�
   await openCharacter(page, '小明二号')
   await openStep(page, 'reference')
   const panel = page.getByTestId('references-panel')
+  await page.getByTestId('reference-upload-open').click()
   // 字段名直接写“参考音频里实际说的话”“语言”。
   await expect(panel).toContainText('参考音频里实际说的话')
   await expect(panel.locator('label', { hasText: '语言' })).toBeVisible()
@@ -254,28 +262,33 @@ test('登记参考音频：时长和文本不合要求时给出后端的提示�
   await expect(item).toContainText('5 秒')
   await expect(item).toContainText('平静')
   await expect(item).toContainText('上传')
-  // 音频真的能取到，类型是音频。
-  const src = await item.locator('audio').getAttribute('src')
+  // 名字用备注，旁边能试听；音频真的能取到，类型是音频。
+  const [reference] = await api(`/api/gsv/references?characterId=${await selectedCharacterId(page)}`)
+  await expect(page.getByTestId(`reference-name-${reference.id}`)).toHaveText('平静')
+  await page.getByTestId(`reference-play-${reference.id}`).click()
+  const src = await page.getByTestId(`reference-audio-${reference.id}`).getAttribute('src')
   const response = await page.request.get(src!)
   expect(response.status()).toBe(200)
   expect(response.headers()['content-type']).toContain('audio/wav')
-  // 表单已清空，可以接着登记；这一步成了已完成，摘要写几条。
-  await expect(page.getByTestId('reference-text')).toHaveValue('')
-  await expect(page.getByTestId('step-summary-reference')).toHaveText('1 条')
+  // 登记成功后表单收起；这一步成了已完成。
+  await expect(page.getByTestId('reference-upload')).toHaveCount(0)
+  await expect(page.getByTestId('step-reference')).toHaveAttribute('data-state', 'done')
 })
 
-test('修改参考文本；改成空会被拦下', async ({ page }) => {
+test('修改参考音频的名字和文本；文本改成空会被拦下', async ({ page }) => {
   await openCharacter(page, '小明二号')
   await openStep(page, 'reference')
   const item = page.locator('li[data-testid^="reference-"]').first()
-  await item.getByText('改文本').click()
-  const input = item.locator('input.input')
+  await item.getByText('编辑').click()
+  await item.locator('input[aria-label="名字"]').fill('开心的语气')
+  const input = item.locator('input[aria-label="文本"]')
   await input.fill('')
   await item.getByText('保存').click()
   await expect(page.getByTestId('reference-error')).toContainText('参考文本不能为空')
   await input.fill('今日もいい天気です。')
   await item.getByText('保存').click()
   await expect(item).toContainText('今日もいい天気です。')
+  await expect(item).toContainText('开心的语气')
   await expect(page.getByTestId('reference-error')).toHaveCount(0)
 })
 
@@ -339,15 +352,18 @@ test('删除角色：确认框说明会连带删除；别的插件的数据和�
   await expect(page.getByTestId('character-delete-dialog')).toContainText('数据集、各引擎的模型和参考音频、训练记录和推理记录')
   await page.getByTestId('character-delete-confirm').click()
 
-  await expect(page.getByTestId('character-total')).toHaveText('共 1 个')
+  // 删完回到全部角色，只剩另一个角色。
+  await expect(page).toHaveURL(/\/characters$/)
   await expect(page.getByTestId('character-list')).not.toContainText('小明二号')
+  await expect(page.getByTestId('character-list')).toContainText('路人')
   expect(await control(`/records?character=${id}`)).toEqual([])
   expect(await control(`/files?character=${id}`)).toEqual([])
   expect(((await control(`/files?character=${otherId}`)) as string[]).length).toBe(2)
 
   // 刷新后确实没了。
   await page.reload()
-  await expect(page.getByTestId('character-total')).toHaveText('共 1 个')
+  await expect(page.getByTestId('character-list')).not.toContainText('小明二号')
+  await expect(page.getByTestId('character-list')).toContainText('路人')
 })
 
 test('关掉角色插件，页面和导航消失；重新打开后数据还在', async ({ page }) => {

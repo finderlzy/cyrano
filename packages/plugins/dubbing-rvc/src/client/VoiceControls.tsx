@@ -1,5 +1,5 @@
-// 变声声音来源在配音页上的界面：顶部“更改”里的变声设置（模型、变调、上次变声的情况）。
-// 变声由配音页的“生成所有需要重新生成的”统一发起，这里不放按钮。
+// 变声声音来源在配音页上的界面：声音栏摘要，以及顶部“换声音”里的变声设置（模型、变调、上次变声的情况）。
+// 变声由配音页的“生成剩下的 N 句”统一发起，这里不放按钮。
 // 变声的模型和变调是整个工程的设置，不是每句的选择，所以单句位置什么也不放。
 // 只给变声配音工程显示；模型列表从 RVC 自己的接口取，配音插件不知道它们。
 import { useEffect, useState } from 'react'
@@ -10,6 +10,7 @@ import {
   apiPatch,
   type DubbingLineVoiceProps,
   type DubbingVoiceDefaultsProps,
+  type DubbingVoiceSummaryProps,
 } from '@cyrano/client-util'
 
 function messageOf(reason: unknown): string {
@@ -37,6 +38,31 @@ function ConversionInfo({ dubbing }: { dubbing: DubbingDetail }) {
       ) : null}
     </div>
   )
+}
+
+/** 不画东西，只把变声模型名和模型数报告给声音栏。变声没有参考音频。 */
+export function Summary({ dubbing, report }: DubbingVoiceSummaryProps) {
+  const [models, setModels] = useState<RvcModel[]>([])
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    let alive = true
+    apiGet<RvcModel[]>(`/api/rvc/models?characterId=${dubbing.characterId}`)
+      .then((list) => {
+        if (!alive) return
+        setModels(list)
+        setLoaded(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [dubbing.characterId])
+  useEffect(() => {
+    if (!loaded) return
+    const model = models.find((item) => item.id === dubbing.conversionModelId)
+    report({ loaded: true, model: model?.name ?? null, modelCount: models.length, reference: null })
+  }, [loaded, models, dubbing.conversionModelId])
+  return null
 }
 
 export function Defaults({ dubbing, onChanged }: DubbingVoiceDefaultsProps) {

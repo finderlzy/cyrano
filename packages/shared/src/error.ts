@@ -57,6 +57,7 @@ export const ErrorCodes = {
   sliceTextEmpty: 'slice_text_empty',
   sliceNotReviewed: 'slice_not_reviewed',
   datasetNothingToPreprocess: 'dataset_nothing_to_preprocess',
+  datasetNothingToRecognize: 'dataset_nothing_to_recognize',
   materialTooLong: 'material_too_long',
   datasetChanged: 'dataset_changed',
   datasetNotReviewed: 'dataset_not_reviewed',

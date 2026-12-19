@@ -2,14 +2,15 @@
 import { describe, expect, it } from 'vitest'
 import type { DubbingLine, Task } from '@cyrano/shared'
 import {
+  defaultProjectTitle,
   dubExtent,
   exportButtons,
   lineAt,
-  lineCounts,
   lineStatus,
   materialIcon,
   overlapSegments,
   regenerateLabel,
+  sortProjects,
   synthesisProgress,
   voiceMarkKind,
 } from '../../src/client/page-view'
@@ -73,8 +74,23 @@ describe('标记和图标', () => {
     expect(materialIcon('audio')).toBe('audio')
     expect(materialIcon('script')).toBe('script')
   })
-  it('按钮上的句数', () => {
-    expect(regenerateLabel(3)).toBe('生成所有需要重新生成的（3 句）')
+  it('主按钮写生成剩下的几句', () => {
+    expect(regenerateLabel(3)).toBe('生成剩下的 3 句')
+  })
+  it('工程列表按修改时间排，没有最近打开的数据', () => {
+    const projects = [
+      { id: 1, updatedAt: '2026-01-01T00:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 2, updatedAt: '2026-01-03T00:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 3, updatedAt: '2026-01-02T00:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z' },
+    ]
+    expect(sortProjects(projects).map((item) => item.id)).toEqual([2, 3, 1])
+  })
+  it('名字留空时用文件名、文稿第一行，实在没有就用未命名配音', () => {
+    expect(defaultProjectTitle({ fileName: '第一集.mp4' })).toBe('第一集')
+    expect(defaultProjectTitle({ fileName: '录音.wav' })).toBe('录音')
+    expect(defaultProjectTitle({ text: '\n清晨的雨还没有停。\n第二句' })).toBe('清晨的雨还没有停。')
+    expect(defaultProjectTitle({ text: '一'.repeat(30) })).toBe(`${'一'.repeat(20)}…`)
+    expect(defaultProjectTitle({})).toBe('未命名配音')
   })
 })
 
@@ -124,16 +140,7 @@ describe('合成进度', () => {
   })
 })
 
-describe('统计和导出按钮', () => {
-  it('各状态各几句：出错单独数', () => {
-    const counts = lineCounts([
-      line({ id: 1, state: 'ready' }),
-      line({ id: 2, state: 'stale' }),
-      line({ id: 3, state: 'pending', error: 'x' }),
-      line({ id: 4, state: 'pending' }),
-    ])
-    expect(counts).toEqual({ ready: 1, redo: 1, failed: 1, pending: 1 })
-  })
+describe('导出按钮', () => {
   it('有视频：主按钮导出成片，次要是音轨和字幕；没有视频：主按钮导出音频', () => {
     expect(exportButtons(['video', 'audio', 'subtitle'])).toEqual({
       primary: { kind: 'video', label: '导出成片' },

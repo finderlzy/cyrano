@@ -56,17 +56,23 @@ describe('POST /api/gsv/inferences 发起合成', () => {
     expect(isTransferredCopy(fake.sovits, files.sovitsPath, h.dataDir)).toBe(true)
   })
 
-  it('合成语言可以指定，也接受 auto；参考语言始终是登记时的', async () => {
+  it('合成语言按文本自动判断，传了 language 也不再使用；参考语言始终是登记时的', async () => {
     const character = await h.character('日语角色', 'ja')
     const reference = await h.reference(character.id, 'こんにちは', 'ja')
     const model = await h.model(character.id, 'm')
     const ids = { characterId: character.id, modelId: model.id, referenceId: reference.id }
-    const byDefault = await h.infer({ ...ids, text: 'テスト' })
-    expect(byDefault.language).toBe('ja')
-    const auto = await h.infer({ ...ids, text: '混合 text', language: 'auto' })
-    expect(auto.language).toBe('auto')
-    await h.waitTask(auto.taskId)
-    expect((await h.audio(auto.id)).request).toMatchObject({ text_lang: 'auto', prompt_lang: 'ja', prompt_text: 'こんにちは' })
+    const japanese = await h.infer({ ...ids, text: 'テスト' })
+    expect(japanese.language).toBe('ja')
+    // 传了 zh 也按文本判断：没有假名就用 zh。
+    const mixed = await h.infer({ ...ids, text: '混合 text', language: 'zh' })
+    expect(mixed.language).toBe('zh')
+    // 有假名的日英混合仍然用 ja。
+    const kana = await h.infer({ ...ids, text: 'これは test です', language: 'zh' })
+    expect(kana.language).toBe('ja')
+    for (const [record, lang] of [[japanese, 'ja'], [mixed, 'zh'], [kana, 'ja']] as const) {
+      await h.waitTask(record.taskId)
+      expect((await h.audio(record.id)).request).toMatchObject({ text_lang: lang, prompt_lang: 'ja', prompt_text: 'こんにちは' })
+    }
   })
 
   it('每次推理后，上次选择记下这次的模型和参考音频', async () => {

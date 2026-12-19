@@ -1,9 +1,9 @@
 // 角色页四步的状态规则，不碰界面，所以能单独测。
 // 每个插件放进来的块各自报告自己的状态，这里把同一步里的几个块合成这一步的状态，
-// 并定出当前是哪一步、默认展开哪些。
+// 并定出当前该做的一步、默认选中哪一步；步骤条只显示序号和名字，选中的那一步才显示内容。
 import type { ReactNode } from 'react'
 
-export type CharacterStepId = 'material' | 'clean' | 'model' | 'reference'
+export type CharacterStepId = 'material' | 'clean' | 'reference' | 'model'
 
 /** 一步的四种状态：已完成、进行中、出错、还不能做。 */
 export type StepState = 'done' | 'active' | 'error' | 'blocked'
@@ -24,11 +24,11 @@ export interface BlockReport {
   state: StepState
   /** 正在有任务在跑（例如训练中）。有它就不会因为别的块已完成而把这一步当成做完。 */
   busy?: boolean
-  /** 收起时显示在标题后面的一行摘要。 */
+  /** 给别的界面（例如角色列表）参考的一句话摘要；步骤条不显示它。 */
   summary?: ReactNode
   /** 还不能做时写明前提。 */
   hint?: string
-  /** 还不能做时仍可以展开（例如还没清洗完，也能先导入已有的模型）。 */
+  /** 还不能做时仍可以进入（例如还没清洗完，也能先导入已有的模型）。 */
   openable?: boolean
   /** 这一步还没完全做完，但后面的步骤已经可以开始了（例如切片已清洗出来、还没校对：变声此时就能训练）。 */
   ready?: boolean
@@ -49,21 +49,23 @@ interface StepDefinition {
   /** 这些步骤没做完（也没就绪）时，这一步先不能做（只对已有的步骤算，插件关了的步骤不用等）。 */
   after?: CharacterStepId[]
   afterHint?: string
-  /** 这一步里的任务跑完时，用户正展开着，就保持展开，不跟着“只展开当前一步”收起。 */
-  keepOpenWhenFinished?: boolean
 }
 
 export const characterStepDefinitions: readonly StepDefinition[] = [
   { id: 'material', title: '素材' },
   { id: 'clean', title: '清洗校对' },
   {
+    id: 'reference',
+    title: '参考音频',
+    after: ['clean'],
+    afterHint: '清洗出切片并校对后可以从切片里挑，也可以直接上传音频',
+  },
+  {
     id: 'model',
     title: '模型',
     after: ['clean'],
     afterHint: '清洗出切片后可训练（TTS 还要校对完成），也可以先导入已有的模型',
-    keepOpenWhenFinished: true,
   },
-  { id: 'reference', title: '参考音频' },
 ]
 
 /** 同一步里几个块的报告合成一份：出错优先，其次在跑，其次已完成，其次可以做，都不能做才是还不能做。 */
@@ -123,39 +125,13 @@ export function currentStepId(steps: ResolvedStep[]): CharacterStepId | null {
   return steps.find((step) => step.state === 'active' || step.state === 'error')?.id ?? null
 }
 
-/** 展开哪些步骤：默认只展开当前一步；用户点开或收起过的按用户的。还不能做又不许展开的，不展开。 */
-export function expandedSteps(steps: ResolvedStep[], overrides: Partial<Record<CharacterStepId, boolean>>): CharacterStepId[] {
-  const current = currentStepId(steps)
-  return steps
-    .filter((step) => {
-      if (step.state === 'blocked' && !step.openable) return false
-      return overrides[step.id] ?? step.id === current
-    })
-    .map((step) => step.id)
+/** 没点过步骤条时选哪一步：当前该做的一步；都做完了就留在第一步，方便回看。 */
+export function defaultStepId(steps: ResolvedStep[]): CharacterStepId | null {
+  return currentStepId(steps) ?? steps[0]?.id ?? null
 }
 
-const keepOpenIds = characterStepDefinitions.filter((definition) => definition.keepOpenWhenFinished).map((definition) => definition.id)
-
-/** 记下哪些步骤是“用户展开着、而且里面有任务在跑”的，它们做完时要保持展开；用户收起了就不再记。 */
-export function watchBusySteps(
-  steps: ResolvedStep[],
-  open: CharacterStepId[],
-  watched: CharacterStepId[],
-): CharacterStepId[] {
-  const next = new Set(watched.filter((id) => open.includes(id)))
-  for (const step of steps) {
-    if (keepOpenIds.includes(step.id) && step.busy && open.includes(step.id)) next.add(step.id)
-  }
-  return [...next]
-}
-
-/** 当前一步变了的时候，哪些步骤要保持展开：记着的、现在已完成、用户仍展开着。 */
-export function keepOpenAfterFinish(
-  steps: ResolvedStep[],
-  open: CharacterStepId[],
-  watched: CharacterStepId[],
-): CharacterStepId[] {
-  return steps
-    .filter((step) => keepOpenIds.includes(step.id) && watched.includes(step.id) && open.includes(step.id) && step.state === 'done')
-    .map((step) => step.id)
+/** 现在显示哪一步：用户点过并且那一步还在，就听用户的；否则回到默认的那一步。 */
+export function selectedStepId(steps: ResolvedStep[], picked: CharacterStepId | null): CharacterStepId | null {
+  if (picked !== null && steps.some((step) => step.id === picked)) return picked
+  return defaultStepId(steps)
 }

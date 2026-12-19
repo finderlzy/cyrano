@@ -12,6 +12,7 @@ import { AppError, json, noContent, parsePagination, readJsonObject } from '@cyr
 import type { MediaTools } from '@cyrano/server-util/media'
 import { InvalidMediaError, probeMedia, toWav } from './media'
 import type { PreprocessPayload } from './pipeline'
+import type { ReRecognizePayload } from './recognize'
 import type { StepRegistry } from './steps'
 import type { DatasetStore, MaterialInput } from './store'
 import { readWavStats } from './wav'
@@ -406,6 +407,38 @@ export function registerRoutes(ctx: Context, { store, registry, media }: RouteDe
     }
     ensureIdle(id, '不能改切片')
     json(res, 200, store.setExcluded([...new Set(ids as number[])], body.excluded))
+  })
+
+  // 一键剔除：这个数据集里所有有质检提示、还没剔除的切片都标成剔除（只打标记，可以恢复）。
+  server.post('/api/datasets/:id/slices/exclude-flagged', async (req, res) => {
+    const id = parseId(idOf(req), datasetNotFound)
+    store.require(id)
+    ensureIdle(id, '不能剔除切片')
+    json(res, 200, { excluded: store.excludeFlagged(id) })
+  })
+
+  // 重新识别：只挑提示里有 text_empty 或 speech_rate、还没剔除的切片，作为任务跑。
+  server.post('/api/datasets/:id/slices/re-recognize', async (req, res) => {
+    const id = parseId(idOf(req), datasetNotFound)
+    const dataset = store.require(id)
+    ensureIdle(id, '不能重新识别')
+    if (!registry.get(RECOGNIZE_STEP)) {
+      throw AppError.conflict('语音识别这一步所在的插件没有启用', ErrorCodes.preprocessStepUnavailable, { step: RECOGNIZE_STEP })
+    }
+    const sliceIds = store.recognizableSlices(id).map((slice) => slice.id)
+    if (!sliceIds.length) {
+      throw new AppError(409, ErrorCodes.datasetNothingToRecognize, '没有需要重新识别的切片')
+    }
+    const task = ctx.task.enqueue<ReRecognizePayload>({
+      type: 're-recognize',
+      target: { type: 'dataset', id },
+      belongsTo: { type: 'character', id: dataset.characterId },
+      // 重新识别期间角色不能删，切片也不能改。
+      uses: [{ type: 'character', id: dataset.characterId }],
+      steps: [{ id: 'recognize', name: '重新识别' }],
+      payload: { datasetId: id, sliceIds },
+    })
+    json(res, 202, { taskId: task.id, count: sliceIds.length })
   })
 
   server.patch('/api/slices/:id', async (req, res) => {

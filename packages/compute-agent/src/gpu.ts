@@ -212,7 +212,8 @@ export function detectGpu(
       extraDir = (await findDriver(options)).dir
       return set({ state: 'ready', driverDir: extraDir, reason: null })
     }
-    const device = existsSync(join(root, '/dev/nvidia0')) || existsSync(join(root, '/dev/nvidiactl'))
+    // WSL2 不建 /dev/nvidia*，显卡以 /dev/dxg 暴露；只认前者会把 WSL2 误判成没有显卡，悄悄退回 CPU。
+    const device = ['/dev/nvidia0', '/dev/nvidiactl', '/dev/dxg'].some((path) => existsSync(join(root, path)))
     if (!device) return set({ state: 'none', driverDir: null, reason: null })
 
     const found = await findDriver(options)

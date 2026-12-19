@@ -1,14 +1,13 @@
-// 角色页四步的状态规则，对着 docs/ui.md 第 3 节：
-// 每步四种状态；默认只展开当前这一步；还不能做的灰着并写明前提；多个块的报告合成这一步的状态。
+// 角色页四步的状态规则：每步四种状态；顺序是素材、清洗校对、参考音频、模型；
+// 默认选中当前该做的一步；还不能做的步骤也能点开，并写明前提；多个块的报告合成这一步的状态。
 import { describe, expect, it } from 'vitest'
 import {
   currentStepId,
-  expandedSteps,
-  keepOpenAfterFinish,
+  defaultStepId,
   mergeReports,
   resolveSteps,
+  selectedStepId,
   stepStateLabel,
-  watchBusySteps,
   type BlockReport,
 } from '../../src/character-steps'
 
@@ -55,12 +54,12 @@ describe('mergeReports：一步里有几个块（例如 GSV 和 RVC），合成�
     expect(mergeReports([blocked('先清洗'), blocked('先上传')])).toMatchObject({ state: 'blocked', hint: '先清洗' })
   })
 
-  it('摘要按块的先后收齐，空的不要', () => {
+  it('摘要按块的先后收齐，空的不要（步骤条不显示，留给别处用）', () => {
     const merged = mergeReports([{ state: 'done', summary: 'TTS 2 个' }, active, { state: 'done', summary: '变声 1 个' }])
     expect(merged?.summary).toEqual(['TTS 2 个', '变声 1 个'])
   })
 
-  it('任何一个块说自己可以展开，这一步就可以展开', () => {
+  it('任何一个块说自己可以进入，这一步就可以进入', () => {
     expect(mergeReports([{ state: 'blocked', hint: 'x', openable: true }])?.openable).toBe(true)
     expect(mergeReports([blocked('x')])?.openable).toBe(false)
   })
@@ -72,37 +71,52 @@ describe('resolveSteps：按顺序排好四步，没有块的步骤（插件关�
     expect(steps.map((step) => step.id)).toEqual(['material', 'model'])
   })
 
-  it('顺序固定：素材、清洗校对、模型、参考音频', () => {
-    const steps = resolveSteps({ reference: [active], model: [active], clean: [active], material: [active] })
+  it('顺序固定：素材、清洗校对、参考音频、模型', () => {
+    const steps = resolveSteps({ model: [active], reference: [active], clean: [active], material: [active] })
     expect(steps.map((step) => [step.id, step.title])).toEqual([
       ['material', '素材'],
       ['clean', '清洗校对'],
-      ['model', '模型'],
       ['reference', '参考音频'],
+      ['model', '模型'],
     ])
   })
 
-  it('清洗校对没做完时，模型这一步先灰着，写明前提，但仍可展开（可以直接导入已有的模型）', () => {
+  it('清洗校对没做完时，参考音频先灰着，写明可以从切片挑或直接上传，但仍可进入', () => {
+    const steps = resolveSteps({ material: [done], clean: [active], reference: [active] })
+    const reference = steps.find((step) => step.id === 'reference')!
+    expect(reference).toMatchObject({ state: 'blocked', openable: true })
+    expect(reference.hint).toContain('直接上传')
+  })
+
+  it('清洗校对没做完时，模型这一步先灰着，写明前提，但仍可进入（可以直接导入已有的模型）', () => {
     const steps = resolveSteps({ material: [done], clean: [active], model: [active] })
     const model = steps.find((step) => step.id === 'model')!
     expect(model).toMatchObject({ state: 'blocked', openable: true })
     expect(model.hint).toContain('清洗出切片后可训练')
   })
 
-  it('切片已经清洗出来、还没校对（清洗校对仍是进行中但已经就绪）：模型这一步可以做，变声此时就能训练', () => {
-    const steps = resolveSteps({ material: [done], clean: [{ state: 'active', ready: true }], model: [active] })
+  it('切片已经清洗出来、还没校对（清洗校对仍是进行中但已经就绪）：参考音频和模型都可以做', () => {
+    const steps = resolveSteps({ material: [done], clean: [{ state: 'active', ready: true }], reference: [active], model: [active] })
+    expect(steps.find((step) => step.id === 'reference')).toMatchObject({ state: 'active' })
     expect(steps.find((step) => step.id === 'model')).toMatchObject({ state: 'active' })
-    // 当前步骤仍是清洗校对（还有切片没校对），模型不抢当前。
+    // 当前步骤仍是清洗校对（还有切片没校对），后面的不抢当前。
     expect(currentStepId(steps)).toBe('clean')
   })
 
-  it('清洗出错且没有就绪标记（没有切片可用）：模型仍灰着', () => {
-    const steps = resolveSteps({ material: [done], clean: [failed], model: [active] })
+  it('清洗出错且没有就绪标记（没有切片可用）：参考音频和模型仍灰着', () => {
+    const steps = resolveSteps({ material: [done], clean: [failed], reference: [active], model: [active] })
+    expect(steps.find((step) => step.id === 'reference')?.state).toBe('blocked')
     expect(steps.find((step) => step.id === 'model')?.state).toBe('blocked')
   })
 
-  it('清洗校对做完了：模型这一步成为进行中', () => {
-    const steps = resolveSteps({ material: [done], clean: [done], model: [active] })
+  it('清洗校对做完了：参考音频和模型都可以做', () => {
+    const steps = resolveSteps({ material: [done], clean: [done], reference: [active], model: [active] })
+    expect(steps.find((step) => step.id === 'reference')?.state).toBe('active')
+    expect(steps.find((step) => step.id === 'model')?.state).toBe('active')
+  })
+
+  it('模型不要求先登记参考音频：参考音频还没做，模型照样可以做', () => {
+    const steps = resolveSteps({ material: [done], clean: [done], reference: [active], model: [active] })
     expect(steps.find((step) => step.id === 'model')?.state).toBe('active')
   })
 
@@ -116,9 +130,9 @@ describe('resolveSteps：按顺序排好四步，没有块的步骤（插件关�
     expect(steps.find((step) => step.id === 'model')?.state).toBe('active')
   })
 
-  it('数据集插件关了（没有清洗校对这一步）：模型不用等它', () => {
-    const steps = resolveSteps({ model: [active] })
-    expect(steps[0]).toMatchObject({ id: 'model', state: 'active' })
+  it('数据集插件关了（没有清洗校对这一步）：后面的步骤不用等它', () => {
+    const steps = resolveSteps({ reference: [active], model: [active] })
+    expect(steps.map((step) => step.state)).toEqual(['active', 'active'])
   })
 })
 
@@ -129,62 +143,38 @@ describe('currentStepId：当前这一步 = 第一个进行中或出错的', () 
   })
 
   it('已完成的和还不能做的都跳过', () => {
-    const steps = resolveSteps({ material: [done], clean: [done], model: [active], reference: [blocked('有了 GSV 模型后登记')] })
-    expect(currentStepId(steps)).toBe('model')
+    const steps = resolveSteps({ material: [done], clean: [done], reference: [active], model: [active] })
+    expect(currentStepId(steps)).toBe('reference')
   })
 
   it('全做完了：没有当前步骤', () => {
-    expect(currentStepId(resolveSteps({ material: [done], clean: [done], model: [done] }))).toBeNull()
+    expect(currentStepId(resolveSteps({ material: [done], clean: [done], reference: [done], model: [done] }))).toBeNull()
   })
 })
 
-describe('expandedSteps：默认只展开当前一步，用户点过的按用户的', () => {
-  it('没点过：只有当前这一步展开', () => {
+describe('默认选中哪一步：当前该做的一步；全做完了留在第一步', () => {
+  it('有当前步骤就选它', () => {
     const steps = resolveSteps({ material: [done], clean: [active], model: [active] })
-    expect(expandedSteps(steps, {})).toEqual(['clean'])
+    expect(defaultStepId(steps)).toBe('clean')
   })
 
-  it('用户展开了已完成的素材：素材和当前一步都展开', () => {
-    const steps = resolveSteps({ material: [done], clean: [active], model: [active] })
-    expect(expandedSteps(steps, { material: true })).toEqual(['material', 'clean'])
+  it('全做完了：没有当前步骤，留在第一步', () => {
+    const steps = resolveSteps({ material: [done], clean: [done], reference: [done], model: [done] })
+    expect(defaultStepId(steps)).toBe('material')
   })
 
-  it('用户收起了当前这一步：它收起', () => {
+  it('用户点过哪一步就显示哪一步', () => {
+    const steps = resolveSteps({ material: [done], clean: [active], model: [active] })
+    expect(selectedStepId(steps, 'model')).toBe('model')
+  })
+
+  it('用户点过的那一步没了：回到默认', () => {
     const steps = resolveSteps({ material: [done], clean: [active] })
-    expect(expandedSteps(steps, { clean: false })).toEqual([])
+    expect(selectedStepId(steps, 'model')).toBe('clean')
   })
 
-  it('还不能做的不展开，除非它可以展开且用户点开了', () => {
+  it('没点过：跟着当前一步走', () => {
     const steps = resolveSteps({ material: [done], clean: [active], model: [active] })
-    expect(expandedSteps(steps, { model: true })).toEqual(['clean', 'model'])
-    const reference = resolveSteps({ material: [done], reference: [blocked('x')] })
-    expect(expandedSteps(reference, { reference: true })).toEqual([])
-  })
-})
-
-describe('训练做完时保持展开：模型这一步用户正看着，做完不随“只展开当前一步”收起', () => {
-  const model = (busy: boolean, state: 'active' | 'done'): BlockReport => ({ state, busy })
-  const steps = (busy: boolean, state: 'active' | 'done') => resolveSteps({ material: [done], clean: [done], model: [model(busy, state)] })
-
-  it('watchBusySteps：记下“开着、而且在跑”的步骤；用户收起了就不再记', () => {
-    expect(watchBusySteps(steps(true, 'active'), ['model'], [])).toEqual(['model'])
-    expect(watchBusySteps(steps(true, 'active'), [], ['model'])).toEqual([])
-    // 跑完之后仍记着，等“当前一步”变了再用。
-    expect(watchBusySteps(steps(false, 'active'), ['model'], ['model'])).toEqual(['model'])
-  })
-
-  it('keepOpenAfterFinish：记着的、现在已完成、仍展开着的步骤保持展开', () => {
-    expect(keepOpenAfterFinish(steps(false, 'done'), ['model'], ['model'])).toEqual(['model'])
-  })
-
-  it('没在跑时看着的不算；还没做完的不算；用户收起了的不算', () => {
-    expect(keepOpenAfterFinish(steps(false, 'done'), ['model'], [])).toEqual([])
-    expect(keepOpenAfterFinish(steps(false, 'active'), ['model'], ['model'])).toEqual([])
-    expect(keepOpenAfterFinish(steps(false, 'done'), [], ['model'])).toEqual([])
-  })
-
-  it('只有模型这一步这样：别的步骤做完照常收起', () => {
-    const all = resolveSteps({ material: [done], clean: [done], model: [active] })
-    expect(keepOpenAfterFinish(all, ['material', 'clean'], ['material', 'clean'])).toEqual([])
+    expect(selectedStepId(steps, null)).toBe('clean')
   })
 })

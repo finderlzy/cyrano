@@ -30,6 +30,11 @@ export function speechChars(text: string): number {
   return [...text].filter((char) => /[\p{L}\p{N}]/u.test(char)).length
 }
 
+/** 这些提示多半是识别错了，值得重新识别一遍；时长、音量方面的问题要靠剔除解决。 */
+export function needsRecognition(hints: SliceHint[]): boolean {
+  return hints.includes('text_empty') || hints.includes('speech_rate')
+}
+
 export function sliceHints(slice: SliceMeasure): SliceHint[] {
   const hints: SliceHint[] = []
   if (slice.duration < MIN_SECONDS) hints.push('too_short')

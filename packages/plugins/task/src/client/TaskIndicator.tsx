@@ -1,13 +1,16 @@
 // 顶栏右侧的任务入口：平时只显示“运行中几个、排队几个”，点开是浮层，
 // 列出所有任务的进度、出错原因，可以取消、重试、看日志，点“属于”的名字跳回它所属的角色或配音工程。
+// 失败只在没点开看过时标红；看过之后收起数字，出现新的失败再标。
 // 以后小人放在这里，由它说出现在做到哪了，这一版先只显示数字。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Context } from 'cordis'
 import type { Task } from '@cyrano/shared'
 import {
+  markFailedSeen,
   sortTasksForPopover,
   taskCounts,
   taskEntryLabel,
+  unseenFailedIds,
   useTaskList,
   type TaskOwner,
 } from '@cyrano/client-util'
@@ -18,11 +21,42 @@ const RELOAD_MS = 3000
 const ACTIVE_QUERY = 'status=queued,running,failed&size=50'
 const ALL_QUERY = 'size=50'
 
+// 失败任务“看过”的记录只存在这台浏览器里：点开浮层就算看过，之后不再标红，出现新的失败再标。
+const SEEN_KEY = 'cyrano.task.failed-seen'
+
+function readSeen(): Set<number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]')
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is number => Number.isSafeInteger(id) && id > 0) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function writeSeen(seen: ReadonlySet<number>): void {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...seen]))
+  } catch {
+    // 存不了（隐私模式、配额满了）就只影响这次的提醒，其他照常。
+  }
+}
+
 export function TaskIndicator({ ctx }: { ctx: Context }) {
   const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
+  const [seen, setSeen] = useState<ReadonlySet<number>>(readSeen)
   const { tasks, reload, error } = useTaskList(showAll ? ALL_QUERY : ACTIVE_QUERY)
   const box = useRef<HTMLDivElement>(null)
+
+  // 浮层开着时新冒出来的失败任务也已经在眼前，一并记成看过。
+  useEffect(() => {
+    if (!open) return
+    setSeen((old) => {
+      const next = markFailedSeen(old, tasks)
+      if (next !== old) writeSeen(next)
+      return next
+    })
+  }, [open, tasks])
 
   useEffect(() => {
     const timer = setInterval(() => void reload(), RELOAD_MS)
@@ -48,6 +82,16 @@ export function TaskIndicator({ ctx }: { ctx: Context }) {
 
   const counts = taskCounts(tasks)
   const sorted = sortTasksForPopover(tasks)
+  const unseen = unseenFailedIds(tasks, seen)
+  const label = counts.running || counts.queued ? taskEntryLabel(counts) : counts.failed ? (unseen.length ? `出错 ${unseen.length}` : '任务') : '没有任务'
+
+  const remember = () => {
+    setSeen((old) => {
+      const next = markFailedSeen(old, tasks)
+      if (next !== old) writeSeen(next)
+      return next
+    })
+  }
 
   return (
     <div className="task-entry-box" ref={box}>
@@ -57,13 +101,15 @@ export function TaskIndicator({ ctx }: { ctx: Context }) {
         data-testid="task-entry"
         aria-expanded={open}
         onClick={() => {
-          setOpen((value) => !value)
+          const next = !open
+          setOpen(next)
+          if (next) remember()
           void reload()
         }}
       >
         {counts.running ? <span className="task-dot" /> : null}
-        {counts.failed ? <span className="task-dot task-dot-error" data-testid="task-entry-failed" /> : null}
-        <span data-testid="task-entry-label">{taskEntryLabel(counts)}</span>
+        {unseen.length ? <span className="task-dot task-dot-error" data-testid="task-entry-failed" /> : null}
+        <span data-testid="task-entry-label">{label}</span>
       </button>
 
       {open ? (

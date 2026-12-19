@@ -66,6 +66,8 @@ async function openTrial(page: Page) {
   await selectCharacter(page, '小明')
   await openStep(page, 'model')
   await expect(page.getByTestId('trial-gsv')).toBeVisible()
+  // 模型和参考音频收在一行小字后面，点“换”展开选择。
+  if (!(await page.getByTestId('trial-choose').count())) await page.getByTestId('trial-change').click()
 }
 
 /** 在试用区提交一次合成，等到页面给出试听。 */
@@ -140,6 +142,7 @@ test('v2Pro 与 v2ProPlus 的模型都能用；刷新后参考音频沿用上次
   await page.reload()
   await selectCharacter(page, '小明')
   await openStep(page, 'model')
+  await page.getByTestId('trial-change').click()
   await expect(page.getByTestId('trial-model')).toHaveValue(String(pro.id))
   await expect(page.getByTestId('trial-reference')).toHaveValue(String(refA.id))
 
@@ -178,9 +181,8 @@ test('推理服务在计算容器里空闲到时自动停下，再在页面上�
   expect(again.id).toBeGreaterThan(first.id)
 })
 
-test('参数面板里有语速：调了按调的合成，没调按默认值', async ({ page }) => {
+test('试听区直接有语速：调了按调的合成，没调按默认值', async ({ page }) => {
   await openTrial(page)
-  await page.getByTestId('inference-params').locator('summary').click()
   await expect(page.getByTestId('speed-control')).toBeVisible()
   await expect(page.getByTestId('param-speed-value')).toHaveText('1.00 倍')
   await page.getByTestId('param-speed').fill('1.3')
@@ -196,11 +198,10 @@ test('参数面板里有语速：调了按调的合成，没调按默认值', as
   expect((await fakeAudio(plain.id)).request.speed_factor).toBe(1)
 })
 
-test('关掉语速插件：参数面板里没有它，传它的参数返回 422，合成按默认值进行；开回来又有了', async ({ page }) => {
+test('关掉语速插件：试听区没有它，传它的参数返回 422，合成按默认值进行；开回来又有了', async ({ page }) => {
   await setPlugin(page, 'speed', false)
   await openTrial(page)
-  await page.getByTestId('inference-params').locator('summary').click()
-  await expect(page.getByTestId('inference-params-empty')).toBeVisible()
+  await expect(page.getByTestId('inference-params-empty')).toHaveCount(1)
   await expect(page.getByTestId('param-speed')).toHaveCount(0)
 
   const record = await submit(page, '没有语速插件。')
@@ -219,7 +220,6 @@ test('关掉语速插件：参数面板里没有它，传它的参数返回 422�
 
   await setPlugin(page, 'speed', true)
   await openTrial(page)
-  await page.getByTestId('inference-params').locator('summary').click()
   await expect(page.getByTestId('speed-control')).toBeVisible()
 })
 
@@ -260,7 +260,6 @@ test('关掉推理插件：试用区和语速随之消失，模型表还在；�
   await setPlugin(page, 'inference', true)
   await setPlugin(page, 'speed', true)
   await openTrial(page)
-  await page.getByTestId('inference-params').locator('summary').click()
   await expect(page.getByTestId('speed-control')).toBeVisible()
 })
 

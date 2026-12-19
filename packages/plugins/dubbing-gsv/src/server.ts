@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs'
 import type { Context } from 'cordis'
 import {
+  detectSynthesisLanguage,
   ErrorCodes,
   type VoiceCheckLine,
   type VoiceSourceProvider,
@@ -63,7 +64,6 @@ export const plugin = {
         return { modelId: model?.id ?? null, referenceId: references[references.length - 1]?.id ?? null }
       },
       async synthesize(context: VoiceSynthesisContext): Promise<void> {
-        const character = ctx.character.getCharacter(context.dubbing.characterId)
         for (const [index, line] of context.lines.entries()) {
           if (context.signal.aborted) return
           const reason = check(line)
@@ -77,7 +77,8 @@ export const plugin = {
             const audio = await ctx.gsv.synthesize({
               model: { gptPath: model.gptPath, sovitsPath: model.sovitsPath, label: model.name },
               text: line.text,
-              textLang: context.dubbing.language ?? character?.language ?? reference.language,
+              // 合成语言按这一句的文本自动判断；项目里的 language 只用于识别台词。
+              textLang: detectSynthesisLanguage(line.text),
               refAudioPath: reference.path,
               promptText: reference.text,
               promptLang: reference.language,

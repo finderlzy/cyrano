@@ -1,13 +1,15 @@
 // 训练新模型（变声）：表头旁的按钮，点开起名字、调参数后开始训练。
-// 不要求校对，有可用的切片就能训练；没有时按钮灰着并写明原因。训练开始后在模型表里作为一行显示进度。
+// 不要求校对，有可用的切片就能训练；没有时按钮照样能点，点了在卡片里写明缺什么并给一个去清洗的入口。
 import { useEffect, useRef, useState } from 'react'
 import { rvcPitchMethods, type Dataset, type RvcTraining, type RvcTrainingParams } from '@cyrano/shared'
 import { ComputeHintView, apiGet, apiRequest, useComputeHint, type EngineAreaProps } from '@cyrano/client-util'
 import { messageOf, rvcTrainingBlocker } from './view'
 
-export function RvcTrainButton({ character, revision, changed }: EngineAreaProps) {
+export function RvcTrainButton({ character, revision, changed, goTo }: EngineAreaProps) {
   const [dataset, setDataset] = useState<Dataset | null>(null)
   const [open, setOpen] = useState(false)
+  const [showBlocker, setShowBlocker] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -16,25 +18,43 @@ export function RvcTrainButton({ character, revision, changed }: EngineAreaProps
     }
   }, [])
   useEffect(() => {
+    setLoaded(false)
     apiGet<Dataset>(`/api/datasets?characterId=${character.id}`)
       .then((value) => alive.current && setDataset(value))
       .catch(() => alive.current && setDataset(null))
+      .finally(() => alive.current && setLoaded(true))
   }, [character.id, revision])
 
   const blocker = rvcTrainingBlocker(dataset)
 
   return (
     <>
-      <button
-        type="button"
-        className="button"
-        data-testid="train-rvc-open"
-        disabled={blocker !== null}
-        title={blocker ?? undefined}
-        onClick={() => setOpen(true)}
-      >
-        训练新模型
-      </button>
+      <div className="char-train-stack">
+        <button
+          type="button"
+          className="button button-primary"
+          data-testid="train-rvc-open"
+          disabled={!loaded}
+          onClick={() => {
+            if (blocker) {
+              setShowBlocker(true)
+              return
+            }
+            setShowBlocker(false)
+            setOpen(true)
+          }}
+        >
+          训练
+        </button>
+        {showBlocker && blocker ? (
+          <div className="char-train-need" data-testid="train-rvc-blocker">
+            <span>{blocker}</span>
+            <button type="button" className="button" data-testid="train-rvc-go-clean" onClick={() => goTo('clean')}>
+              去清洗
+            </button>
+          </div>
+        ) : null}
+      </div>
       {open && dataset ? (
         <Dialog
           characterId={character.id}

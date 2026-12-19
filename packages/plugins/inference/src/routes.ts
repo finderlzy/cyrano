@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from 'cordis'
 import {
+  detectSynthesisLanguage,
   ErrorCodes,
   inferenceLanguages,
   type InferenceLanguage,
@@ -75,7 +76,8 @@ export function registerRoutes(ctx: Context, { store, registry }: RouteDeps): vo
     const modelId = requiredId(body, 'modelId')
     const referenceId = requiredId(body, 'referenceId')
     const text = requiredText(body)
-    const requestedLanguage = optionalLanguage(body)
+    // 旧的 language 参数仍然接受并校验，但不再参与合成：合成语言按文本自动判断。
+    optionalLanguage(body)
     const params = registry.validate(body.params)
 
     const character = ctx.character.getCharacter(characterId)
@@ -94,7 +96,8 @@ export function registerRoutes(ctx: Context, { store, registry }: RouteDeps): vo
       modelId,
       referenceId,
       text,
-      language: requestedLanguage ?? character.language,
+      // 记录里存自动判断的结果，接口返回的语言和实际合成用的一致。
+      language: detectSynthesisLanguage(text),
       params,
     })
     let taskId: number

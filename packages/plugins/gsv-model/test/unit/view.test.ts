@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@cyrano/client-util'
-import type { VoiceModel } from '@cyrano/shared'
+import type { Slice, VoiceModel } from '@cyrano/shared'
 import {
+  canBeReference,
   durationLabel,
   gsvModelReport,
   languageLabel,
   messageOf,
   modelDetail,
   modelSourceLabel,
+  referenceCandidates,
+  referenceName,
   referenceReport,
   referenceSourceLabel,
 } from '../../src/client/view'
@@ -68,17 +71,47 @@ describe('gsvModelReport：模型这一步里 GSV 这一块的状态', () => {
 })
 
 describe('referenceReport：参考音频这一步', () => {
-  it('没有 GSV 模型也没有参考音频：还不能做，写明前提', () => {
-    expect(referenceReport(0, 0)).toMatchObject({ state: 'blocked', hint: '有了 GSV 模型后登记' })
-  })
-
-  it('有模型、还没登记：进行中', () => {
-    expect(referenceReport(1, 0)).toEqual({ state: 'active' })
+  it('还没登记：进行中，不要求先有模型', () => {
+    expect(referenceReport(0)).toEqual({ state: 'active' })
   })
 
   it('已经登记了：已完成，摘要写几条', () => {
-    expect(referenceReport(1, 2)).toEqual({ state: 'done', summary: '2 条' })
-    // 参考音频可以先从切片登记，没有模型也算做过。
-    expect(referenceReport(0, 1)).toEqual({ state: 'done', summary: '1 条' })
+    expect(referenceReport(2)).toEqual({ state: 'done', summary: '2 条' })
+  })
+})
+
+const slice = (patch: Partial<Slice> = {}): Slice => ({
+  id: 1,
+  datasetId: 1,
+  materialId: 1,
+  index: 1,
+  duration: 5,
+  text: '一句话',
+  excluded: false,
+  reviewed: true,
+  hints: [],
+  ...patch,
+})
+
+describe('参考音频的名字和可挑的切片', () => {
+  it('名字用备注，没有备注按顺序叫参考 N', () => {
+    expect(referenceName({ note: '平静' }, 0)).toBe('平静')
+    expect(referenceName({ note: '  ' }, 2)).toBe('参考 3')
+  })
+
+  it('只挑已校对、没剔除、文本非空、3 到 10 秒的切片', () => {
+    expect(canBeReference(slice())).toBe(true)
+    expect(canBeReference(slice({ duration: 3 }))).toBe(true)
+    expect(canBeReference(slice({ duration: 10 }))).toBe(true)
+    expect(canBeReference(slice({ duration: 2.99 }))).toBe(false)
+    expect(canBeReference(slice({ duration: 10.01 }))).toBe(false)
+    expect(canBeReference(slice({ reviewed: false }))).toBe(false)
+    expect(canBeReference(slice({ excluded: true }))).toBe(false)
+    expect(canBeReference(slice({ text: '  ' }))).toBe(false)
+  })
+
+  it('列表里只留下能用的，顺序不变', () => {
+    const list = [slice({ id: 1 }), slice({ id: 2, duration: 12 }), slice({ id: 3 })]
+    expect(referenceCandidates(list).map((item) => item.id)).toEqual([1, 3])
   })
 })

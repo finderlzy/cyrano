@@ -19,7 +19,8 @@ export const plugin = {
       id: 'dubbing',
       path: '/dubbings',
       title: '配音',
-      nav: { label: '配音', order: 20 },
+      // 配音排第一：打开软件默认进这里，导航顺序是配音、角色、设置。
+      nav: { label: '配音', order: 5 },
       component: () => <DubbingPage lineSourceArea={lineSources} voiceSourceArea={voiceSources} characterSlots={ctx.characterSlots} />,
     })
     ctx.ui.addTaskOwner({
