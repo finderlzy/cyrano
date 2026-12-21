@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 
 IMAGE = os.environ.get('CYRANO_IMAGE', 'finderlzy/cyrano-compute:0.2.2')
@@ -76,15 +77,29 @@ class Registry:
         name, _, tag = image.partition(':')
         self.repo = name if '/' in name else f'library/{name}'
         self.tag = tag or 'latest'
+        self._refresh_token()
+
+    def _refresh_token(self):
         url = f'https://auth.docker.io/token?service=registry.docker.io&scope=repository:{self.repo}:pull'
         self.token = json.load(urllib.request.urlopen(url, timeout=60))['token']
 
-    def _open(self, path, accept=None):
+    def _request(self, path, accept=None):
         headers = {'Authorization': f'Bearer {self.token}'}
         if accept:
             headers['Accept'] = accept
         request = urllib.request.Request(f'https://registry-1.docker.io/v2/{self.repo}/{path}', headers=headers)
         return urllib.request.urlopen(request, timeout=120)
+
+    def _open(self, path, accept=None):
+        # 匿名 token 约 5 分钟过期，拉得久了会 401：换一个新 token 重试一次。
+        try:
+            return self._request(path, accept)
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                raise
+            error.close()
+        self._refresh_token()
+        return self._request(path, accept)
 
     def layers(self):
         manifest = json.load(self._open(f'manifests/{self.tag}', ACCEPT))
