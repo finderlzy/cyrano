@@ -13,14 +13,15 @@
 
 | 项目 | 要求 |
 |---|---|
-| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
+| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；Arch Linux（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
 | 显卡 | NVIDIA 显卡，驱动 570 以上 |
 | 容器工具包 | 不用装：开发用的计算容器由仓库里的工具直接把显卡挂进去 |
 | 磁盘 | 至少留出 30 GB：GPT-SoVITS 和它的环境、模型十几 GB，RVC 的模型和包几 GB，开发用的计算镜像和依赖再几 GB |
 
-用 Ubuntu 的看 1.1，用 Windows 的看 1.2。
+点开你的系统。
 
-### 1.1 Ubuntu
+<details>
+<summary>Ubuntu</summary>
 
 **显卡驱动**。先看有没有装、版本多少：
 
@@ -64,7 +65,7 @@ sudo sh get-docker.sh
 sudo usermod -aG docker $USER
 ```
 
-退出登录再登录一次，然后检查，能看到 Hello from Docker 就装好了：
+退出登录再登录一次（想让当前终端先生效，可以运行 `newgrp docker`），然后检查，能看到 Hello from Docker 就装好了：
 
 ```bash
 docker run hello-world
@@ -127,7 +128,10 @@ docker run --rm --gpus all ubuntu nvidia-smi
 
 开发用不到这个工具包，可以跳过这一段。
 
-### 1.2 Windows
+</details>
+
+<details>
+<summary>Windows（WSL2）</summary>
 
 **显卡驱动**装在 Windows 里，WSL2 里不用另装。在 PowerShell 里运行 `nvidia-smi`，右上角的 Driver Version 要 570 以上；不够就从 NVIDIA 官网下载最新驱动安装。
 
@@ -174,11 +178,70 @@ Start-Process "$env:TEMP\DockerDesktopInstaller.exe" -Wait -ArgumentList 'instal
 docker run --rm -it --gpus=all nvcr.io/nvidia/k8s/cuda-sample:nbody nbody -gpu -benchmark
 ```
 
-**命令跑不通时看这些官方文档**：[NVIDIA 驱动（Ubuntu）](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/)、[Docker](https://docs.docker.com/engine/install/ubuntu/)、[NVIDIA 容器工具包](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)。
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+**显卡驱动**。先看有没有装、版本多少：
+
+```bash
+nvidia-smi
+```
+
+右上角的 Driver Version 是 570 以上就跳过。没装或版本低，按 Arch Wiki 的 NVIDIA 一页装驱动，装完重启。
+
+**Docker**。docker-compose 要单独装：
+
+```bash
+sudo pacman -S docker docker-compose
+```
+
+```bash
+sudo systemctl enable --now docker.service
+```
+
+让当前用户不加 `sudo` 也能用 Docker（`docker` 组等同于管理员权限）：
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+退出登录再登录一次（想让当前终端先生效，可以运行 `newgrp docker`），然后检查，能看到 Hello from Docker 就装好了：
+
+```bash
+docker run hello-world
+```
+
+**NVIDIA 容器工具包**，让容器用上显卡。直接从 Arch 的软件源装：
+
+```bash
+sudo pacman -S nvidia-container-toolkit
+```
+
+让 Docker 用上它，再重启 Docker：
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+```
+
+```bash
+sudo systemctl restart docker
+```
+
+用容器试显卡，能看到和本机 `nvidia-smi` 一样的显卡表格就装好了：
+
+```bash
+docker run --rm --gpus all ubuntu nvidia-smi
+```
+
+</details>
+
+**命令跑不通时看这些官方文档**：[NVIDIA 驱动（Ubuntu）](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/)、[Docker](https://docs.docker.com/engine/install/ubuntu/)、[NVIDIA 容器工具包](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)、[Arch Wiki：NVIDIA](https://wiki.archlinux.org/title/NVIDIA)、[Arch Wiki：Docker](https://wiki.archlinux.org/title/Docker)（含 NVIDIA 容器工具包）。
 
 ## 第 2 步：准备工具
 
-下面的工具在 Ubuntu 和 WSL2 里的 Ubuntu 都一样装。
+下面的命令用 apt，在 Ubuntu 和 WSL2 里的 Ubuntu 都一样装；Arch Linux 上用 pacman 装对应的包。
 
 **Git、curl、unzip**：
 

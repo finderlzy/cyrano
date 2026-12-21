@@ -13,12 +13,13 @@
 
 | 项目 | 要求 |
 |---|---|
-| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
+| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；Arch Linux（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
 | 磁盘 | 至少留出 5 GB：服务器容器的镜像约 1 GB，再加上你的数据 |
 
-用 Ubuntu 的看 1.1，用 Windows 的看 1.2。
+点开你的系统。
 
-### 1.1 Ubuntu
+<details>
+<summary>Ubuntu</summary>
 
 **Docker**。用官方的安装脚本：
 
@@ -36,13 +37,16 @@ sudo sh get-docker.sh
 sudo usermod -aG docker $USER
 ```
 
-退出登录再登录一次，然后检查，能看到 Hello from Docker 就装好了：
+退出登录再登录一次（想让当前终端先生效，可以运行 `newgrp docker`），然后检查，能看到 Hello from Docker 就装好了：
 
 ```bash
 docker run hello-world
 ```
 
-### 1.2 Windows
+</details>
+
+<details>
+<summary>Windows（WSL2）</summary>
 
 **WSL2**。用管理员身份打开 PowerShell（开始菜单里右键 PowerShell，选“以管理员身份运行”），先看装没装过：
 
@@ -81,7 +85,36 @@ Start-Process "$env:TEMP\DockerDesktopInstaller.exe" -Wait -ArgumentList 'instal
 
 **从这里开始，所有命令都在 Ubuntu 的终端里运行**（开始菜单里打开 Ubuntu）。文件放在 Ubuntu 自己的目录里（如 `~/cyrano`），不要放在 `/mnt/c` 下。
 
-**命令跑不通时看这些官方文档**：[Docker](https://docs.docker.com/engine/install/ubuntu/)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)。
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+**Docker**。docker-compose 要单独装：
+
+```bash
+sudo pacman -S docker docker-compose
+```
+
+```bash
+sudo systemctl enable --now docker.service
+```
+
+让当前用户不加 `sudo` 也能用 Docker（`docker` 组等同于管理员权限）：
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+退出登录再登录一次（想让当前终端先生效，可以运行 `newgrp docker`），然后检查，能看到 Hello from Docker 就装好了：
+
+```bash
+docker run hello-world
+```
+
+</details>
+
+**命令跑不通时看这些官方文档**：[Docker](https://docs.docker.com/engine/install/ubuntu/)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)、[Arch Wiki：Docker](https://wiki.archlinux.org/title/Docker)。
 
 ## 第 2 步：起服务器容器
 
@@ -95,9 +128,12 @@ mkdir -p ~/cyrano && cd ~/cyrano
 curl -L -o compose.yaml https://github.com/finderlzy/cyrano/raw/main/compose.yaml
 ```
 
-**国内网络**：Docker Hub 在国内直连不通，要让 Docker 走代理。代理软件开了 TUN（全局）模式的不用配；否则按下面配好再拉取。`<代理地址>` 换成代理软件的 HTTP 代理地址，如 `http://127.0.0.1:7890`。
+**国内网络**：Docker Hub 在国内直连不通，要让 Docker 走代理。代理软件开了 TUN（全局）模式的不用配；否则先直接拉取，顺利就不用配；拉不动再按下面配好重试（Ubuntu、Arch Linux 通用）。`<代理地址>` 换成代理软件的 HTTP 代理地址，如 `http://127.0.0.1:7890`。
 
-Ubuntu 上给 Docker 的后台服务配代理：
+<details>
+<summary>Ubuntu、Arch Linux</summary>
+
+Ubuntu、Arch Linux 上给 Docker 的后台服务配代理：
 
 ```bash
 sudo mkdir -p /etc/systemd/system/docker.service.d
@@ -111,7 +147,14 @@ printf '[Service]\nEnvironment="HTTP_PROXY=<代理地址>"\nEnvironment="HTTPS_P
 sudo systemctl daemon-reload && sudo systemctl restart docker
 ```
 
+</details>
+
+<details>
+<summary>Windows（WSL2）</summary>
+
 Windows 上，代理软件设了系统代理的，Docker Desktop 默认会读到，不用配；没设的在 Docker Desktop 的设置里配：Resources → Proxies，Docker Desktop proxy 选 Manual configuration，HTTP 和 HTTPS 两栏都填 `<代理地址>`，点 Apply。
+
+</details>
 
 跑不通时看官方文档：[Docker 后台服务的代理](https://docs.docker.com/engine/daemon/proxy/)、[Docker Desktop 的代理设置](https://docs.docker.com/desktop/settings-and-maintenance/settings/)。
 

@@ -13,14 +13,15 @@ The server container and the compute container both run on this computer, starte
 
 | Item | Requirement |
 |---|---|
-| OS | Ubuntu 22.04, 24.04 or 26.04 (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
+| OS | Ubuntu 22.04, 24.04 or 26.04 (x86_64); Arch Linux (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
 | GPU | NVIDIA GPU, driver 570 or later |
 | Container toolkit | NVIDIA Container Toolkit. Required for the default route; without it, follow the alternative in step 4, which needs Git, Node 24, pnpm and a clone of the whole repository |
 | Disk | At least 40 GB free: the compute image is about 5.7 GB to download and about 18 GB unpacked, the server image is about 1 GB, all models together are about 8 GB, plus temporary space while pulling and building |
 
-Ubuntu users see 1.1; Windows users see 1.2.
+Open the section for your system.
 
-### 1.1 Ubuntu
+<details>
+<summary>Ubuntu</summary>
 
 **GPU driver**. First check whether it is installed and which version:
 
@@ -64,7 +65,7 @@ Let the current user run Docker without `sudo` (the `docker` group is equivalent
 sudo usermod -aG docker $USER
 ```
 
-Log out and back in, then check. If you see Hello from Docker, it is installed:
+Log out and back in (to apply it to the current terminal right away, run `newgrp docker`), then check; seeing Hello from Docker means Docker is installed:
 
 ```bash
 docker run hello-world
@@ -127,7 +128,10 @@ An `unknown or invalid runtime name: nvidia` error means the toolkit is not inst
 
 The default route requires the toolkit. If you do not want to install it, or cannot, go straight to "Without the Container Toolkit" in step 4; the cost is cloning the whole repository and installing Git, Node 24 and pnpm.
 
-### 1.2 Windows
+</details>
+
+<details>
+<summary>Windows (WSL2)</summary>
 
 **The GPU driver** is installed in Windows; nothing extra is needed inside WSL2. Run `nvidia-smi` in PowerShell: the Driver Version in the top right must be 570 or later. If not, download and install the latest driver from NVIDIA's website.
 
@@ -174,7 +178,66 @@ Check that containers can use the GPU. If you see GPU information and benchmark 
 docker run --rm -it --gpus=all nvcr.io/nvidia/k8s/cuda-sample:nbody nbody -gpu -benchmark
 ```
 
-**If a command fails, see the official documentation**: [NVIDIA drivers (Ubuntu)](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/), [Docker](https://docs.docker.com/engine/install/ubuntu/), [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/).
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+**GPU driver**. Check whether it is installed and which version:
+
+```bash
+nvidia-smi
+```
+
+If Driver Version in the top right is 570 or higher, skip this. If it is missing or too old, install the driver following the NVIDIA page of the Arch Wiki, then reboot.
+
+**Docker**. docker-compose is a separate package:
+
+```bash
+sudo pacman -S docker docker-compose
+```
+
+```bash
+sudo systemctl enable --now docker.service
+```
+
+Let the current user run Docker without `sudo` (the `docker` group is equivalent to administrator rights):
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Log out and back in (to apply it to the current terminal right away, run `newgrp docker`), then check; seeing Hello from Docker means Docker is installed:
+
+```bash
+docker run hello-world
+```
+
+**NVIDIA Container Toolkit**, which lets containers use the GPU. Install it straight from Arch's repositories:
+
+```bash
+sudo pacman -S nvidia-container-toolkit
+```
+
+Let Docker use it, then restart Docker:
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+```
+
+```bash
+sudo systemctl restart docker
+```
+
+Test the GPU from a container; seeing the same GPU table as the host's `nvidia-smi` means it works:
+
+```bash
+docker run --rm --gpus all ubuntu nvidia-smi
+```
+
+</details>
+
+**If a command fails, see the official documentation**: [NVIDIA drivers (Ubuntu)](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/), [Docker](https://docs.docker.com/engine/install/ubuntu/), [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), [Arch Wiki: NVIDIA](https://wiki.archlinux.org/title/NVIDIA), [Arch Wiki: Docker](https://wiki.archlinux.org/title/Docker) (includes the NVIDIA Container Toolkit).
 
 ## Step 2: Get the compose file
 
@@ -196,9 +259,12 @@ docker compose pull
 
 The compute image is about 5.7 GB to download; how long it takes depends on your connection. If it is interrupted, run it again; finished parts are not downloaded again.
 
-**Mainland China**: Docker Hub cannot be reached directly from mainland China, so Docker must go through a proxy. If your proxy software runs in TUN (global) mode, nothing needs to be configured; otherwise configure it as below before pulling. Replace `<proxy>` with your proxy software's HTTP proxy address, such as `http://127.0.0.1:7890`.
+**Mainland China**: Docker Hub cannot be reached directly from mainland China, so Docker must go through a proxy. If your proxy software runs in TUN (global) mode, nothing needs to be configured; otherwise try pulling first; if it goes through, no configuration is needed, and if it stalls, configure it as below and retry (the same for Ubuntu and Arch Linux). Replace `<proxy>` with your proxy software's HTTP proxy address, such as `http://127.0.0.1:7890`.
 
-On Ubuntu, configure the proxy for the Docker daemon:
+<details>
+<summary>Ubuntu, Arch Linux</summary>
+
+On Ubuntu and Arch Linux, configure the proxy for the Docker daemon:
 
 ```bash
 sudo mkdir -p /etc/systemd/system/docker.service.d
@@ -212,7 +278,14 @@ printf '[Service]\nEnvironment="HTTP_PROXY=<proxy>"\nEnvironment="HTTPS_PROXY=<p
 sudo systemctl daemon-reload && sudo systemctl restart docker
 ```
 
+</details>
+
+<details>
+<summary>Windows (WSL2)</summary>
+
 On Windows, if your proxy software sets the system proxy, Docker Desktop picks it up by default and nothing needs to be configured. Otherwise set it in Docker Desktop's settings: Resources → Proxies, choose Manual configuration for Docker Desktop proxy, fill `<proxy>` into both the HTTP and HTTPS fields, and click Apply.
+
+</details>
 
 If it does not work, see the official documentation: [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/), [Docker Desktop proxy settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/).
 
@@ -222,7 +295,7 @@ If it does not work, see the official documentation: [Docker daemon proxy](https
 docker compose up -d
 ```
 
-**Without the Container Toolkit** (Ubuntu only; Windows users can ignore this): use a tool in the repository to detect the host's GPU devices and generate an override file, then start with it. First follow steps 1 and 2 of [Build the images yourself](build.md) to install the tools and get the code, then in the repository directory:
+**Without the Container Toolkit** (Ubuntu and Arch Linux; Windows users can ignore this): use a tool in the repository to detect the host's GPU devices and generate an override file, then start with it. First follow steps 1 and 2 of [Build the images yourself](build.md) to install the tools and get the code, then in the repository directory:
 
 ```bash
 pnpm compose:devices
@@ -281,5 +354,5 @@ docker run --rm -v cyrano-compute-cache:/var/cyrano/cache -v "$PWD":/pack <compu
 | The page does not open | `docker compose ps`: are both containers running |
 | Environments are not ready | `docker compose logs compute` |
 | Images cannot be pulled | In mainland China, Docker needs a proxy; see step 3 |
-| No GPU inside the container | Driver version; on Ubuntu the Container Toolkit, or the override file from step 4; on Windows the WSL2 settings |
+| No GPU inside the container | Driver version; on Ubuntu and Arch Linux the Container Toolkit, or the override file from step 4; on Windows the WSL2 settings |
 | Everything runs on the CPU and is very slow | The environment page in Settings shows why. If it says the GPU driver was not found, run `find / -name 'libcuda.so.1' 2>/dev/null` on the compute machine, drop the trailing `/libcuda.so.1` from the output, and set the rest as `CYRANO_COMPUTE_DRIVER_DIR` under `compute` → `environment` in `compose.yaml` (or put `CYRANO_COMPUTE_DRIVER_DIR=<dir>` in front of the start command), then run `docker compose up -d` |

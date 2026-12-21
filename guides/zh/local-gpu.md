@@ -13,14 +13,15 @@
 
 | 项目 | 要求 |
 |---|---|
-| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
+| 系统 | Ubuntu 22.04、24.04、26.04（x86_64）；Arch Linux（x86_64）；或 Windows 10 22H2、Windows 11，在 WSL2 里的 Ubuntu 中运行 |
 | 显卡 | NVIDIA 显卡，驱动 570 以上 |
 | 容器工具包 | NVIDIA Container Toolkit。默认路线必需；装不上就按第 4 步的备选路线，要另外装 Git、Node 24、pnpm，并 clone 整个仓库 |
 | 磁盘 | 至少留出 40 GB：计算容器的镜像下载约 5.7 GB、解开后约 18 GB，服务器容器的镜像约 1 GB，模型全部下完约 8 GB，拉取和构建时还有临时占用 |
 
-用 Ubuntu 的看 1.1，用 Windows 的看 1.2。
+点开你的系统。
 
-### 1.1 Ubuntu
+<details>
+<summary>Ubuntu</summary>
 
 **显卡驱动**。先看有没有装、版本多少：
 
@@ -64,7 +65,7 @@ sudo sh get-docker.sh
 sudo usermod -aG docker $USER
 ```
 
-退出登录再登录一次，然后检查，能看到 Hello from Docker 就装好了：
+退出登录再登录一次（想让当前终端先生效，可以运行 `newgrp docker`），然后检查，能看到 Hello from Docker 就装好了：
 
 ```bash
 docker run hello-world
@@ -127,7 +128,10 @@ docker run --rm --gpus all ubuntu nvidia-smi
 
 默认路线要求装上这个工具包。不想装或实在装不上，直接跳到第 4 步的“没装容器工具包时”；代价是要 clone 整个仓库，并装 Git、Node 24 和 pnpm。
 
-### 1.2 Windows
+</details>
+
+<details>
+<summary>Windows（WSL2）</summary>
 
 **显卡驱动**装在 Windows 里，WSL2 里不用另装。在 PowerShell 里运行 `nvidia-smi`，右上角的 Driver Version 要 570 以上；不够就从 NVIDIA 官网下载最新驱动安装。
 
@@ -174,7 +178,66 @@ Start-Process "$env:TEMP\DockerDesktopInstaller.exe" -Wait -ArgumentList 'instal
 docker run --rm -it --gpus=all nvcr.io/nvidia/k8s/cuda-sample:nbody nbody -gpu -benchmark
 ```
 
-**命令跑不通时看这些官方文档**：[NVIDIA 驱动（Ubuntu）](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/)、[Docker](https://docs.docker.com/engine/install/ubuntu/)、[NVIDIA 容器工具包](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)。
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+**显卡驱动**。先看有没有装、版本多少：
+
+```bash
+nvidia-smi
+```
+
+右上角的 Driver Version 是 570 以上就跳过。没装或版本低，按 Arch Wiki 的 NVIDIA 一页装驱动，装完重启。
+
+**Docker**。docker-compose 要单独装：
+
+```bash
+sudo pacman -S docker docker-compose
+```
+
+```bash
+sudo systemctl enable --now docker.service
+```
+
+让当前用户不加 `sudo` 也能用 Docker（`docker` 组等同于管理员权限）：
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+退出登录再登录一次（想让当前终端先生效，可以运行 `newgrp docker`），然后检查，能看到 Hello from Docker 就装好了：
+
+```bash
+docker run hello-world
+```
+
+**NVIDIA 容器工具包**，让容器用上显卡。直接从 Arch 的软件源装：
+
+```bash
+sudo pacman -S nvidia-container-toolkit
+```
+
+让 Docker 用上它，再重启 Docker：
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+```
+
+```bash
+sudo systemctl restart docker
+```
+
+用容器试显卡，能看到和本机 `nvidia-smi` 一样的显卡表格就装好了：
+
+```bash
+docker run --rm --gpus all ubuntu nvidia-smi
+```
+
+</details>
+
+**命令跑不通时看这些官方文档**：[NVIDIA 驱动（Ubuntu）](https://documentation.ubuntu.com/server/how-to/graphics/install-nvidia-drivers/)、[Docker](https://docs.docker.com/engine/install/ubuntu/)、[NVIDIA 容器工具包](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)、[WSL](https://learn.microsoft.com/zh-cn/windows/wsl/install)、[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)、[Arch Wiki：NVIDIA](https://wiki.archlinux.org/title/NVIDIA)、[Arch Wiki：Docker](https://wiki.archlinux.org/title/Docker)（含 NVIDIA 容器工具包）。
 
 ## 第 2 步：取得编排文件
 
@@ -196,9 +259,12 @@ docker compose pull
 
 计算容器的镜像要下约 5.7 GB，时间取决于网速。中途断了就再运行一次，已经下完的部分不会重下。
 
-**国内网络**：Docker Hub 在国内直连不通，要让 Docker 走代理。代理软件开了 TUN（全局）模式的不用配；否则按下面配好再拉取。`<代理地址>` 换成代理软件的 HTTP 代理地址，如 `http://127.0.0.1:7890`。
+**国内网络**：Docker Hub 在国内直连不通，要让 Docker 走代理。代理软件开了 TUN（全局）模式的不用配；否则先直接拉取，顺利就不用配；拉不动再按下面配好重试（Ubuntu、Arch Linux 通用）。`<代理地址>` 换成代理软件的 HTTP 代理地址，如 `http://127.0.0.1:7890`。
 
-Ubuntu 上给 Docker 的后台服务配代理：
+<details>
+<summary>Ubuntu、Arch Linux</summary>
+
+Ubuntu、Arch Linux 上给 Docker 的后台服务配代理：
 
 ```bash
 sudo mkdir -p /etc/systemd/system/docker.service.d
@@ -212,7 +278,14 @@ printf '[Service]\nEnvironment="HTTP_PROXY=<代理地址>"\nEnvironment="HTTPS_P
 sudo systemctl daemon-reload && sudo systemctl restart docker
 ```
 
+</details>
+
+<details>
+<summary>Windows（WSL2）</summary>
+
 Windows 上，代理软件设了系统代理的，Docker Desktop 默认会读到，不用配；没设的在 Docker Desktop 的设置里配：Resources → Proxies，Docker Desktop proxy 选 Manual configuration，HTTP 和 HTTPS 两栏都填 `<代理地址>`，点 Apply。
+
+</details>
 
 跑不通时看官方文档：[Docker 后台服务的代理](https://docs.docker.com/engine/daemon/proxy/)、[Docker Desktop 的代理设置](https://docs.docker.com/desktop/settings-and-maintenance/settings/)。
 
@@ -222,7 +295,7 @@ Windows 上，代理软件设了系统代理的，Docker Desktop 默认会读到
 docker compose up -d
 ```
 
-**没装容器工具包时**（只有 Ubuntu 会遇到，Windows 不用管）：要用仓库里的工具扫出本机的显卡设备，生成一份覆盖文件，带上它启动。先按[自己打镜像](build.md)的第 1、2 步装好工具、取得代码，然后在仓库目录里：
+**没装容器工具包时**（Ubuntu 和 Arch Linux 会遇到，Windows 不用管）：要用仓库里的工具扫出本机的显卡设备，生成一份覆盖文件，带上它启动。先按[自己打镜像](build.md)的第 1、2 步装好工具、取得代码，然后在仓库目录里：
 
 ```bash
 pnpm compose:devices
@@ -281,5 +354,5 @@ docker run --rm -v cyrano-compute-cache:/var/cyrano/cache -v "$PWD":/pack <计�
 | 页面打不开 | `docker compose ps` 两个容器是否都在运行 |
 | 环境没有就绪 | `docker compose logs compute` |
 | 拉不到镜像 | 国内要给 Docker 配代理，见第 3 步 |
-| 容器里没有显卡 | 驱动版本；Ubuntu 的容器工具包，或改用第 4 步的覆盖文件；Windows 的 WSL2 设置 |
+| 容器里没有显卡 | 驱动版本；Ubuntu、Arch Linux 的容器工具包，或改用第 4 步的覆盖文件；Windows 的 WSL2 设置 |
 | 全部用 CPU 跑，很慢 | 看设置页的环境页怎么说。提示找不到显卡驱动时，在计算端那台机器上运行 `find / -name 'libcuda.so.1' 2>/dev/null`，去掉输出结尾的 `/libcuda.so.1`，剩下的填到 `compose.yaml` 里 `compute` 的 `environment` 下，写成 `CYRANO_COMPUTE_DRIVER_DIR: /那个目录`（直接启动时在命令前加 `CYRANO_COMPUTE_DRIVER_DIR=/那个目录`），再运行 `docker compose up -d` |

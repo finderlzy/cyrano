@@ -13,12 +13,13 @@ You do not need the GPU driver or the NVIDIA Container Toolkit.
 
 | Item | Requirement |
 |---|---|
-| OS | Ubuntu 22.04, 24.04 or 26.04 (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
+| OS | Ubuntu 22.04, 24.04 or 26.04 (x86_64); Arch Linux (x86_64); or Windows 10 22H2 / Windows 11, running inside Ubuntu on WSL2 |
 | Disk | At least 5 GB free: the server image is about 1 GB, plus your data |
 
-Ubuntu users see 1.1; Windows users see 1.2.
+Open the section for your system.
 
-### 1.1 Ubuntu
+<details>
+<summary>Ubuntu</summary>
 
 **Docker**. Use the official install script:
 
@@ -36,13 +37,16 @@ Let the current user run Docker without `sudo` (the `docker` group is equivalent
 sudo usermod -aG docker $USER
 ```
 
-Log out and back in, then check. If you see Hello from Docker, it is installed:
+Log out and back in (to apply it to the current terminal right away, run `newgrp docker`), then check; seeing Hello from Docker means Docker is installed:
 
 ```bash
 docker run hello-world
 ```
 
-### 1.2 Windows
+</details>
+
+<details>
+<summary>Windows (WSL2)</summary>
 
 **WSL2**. Open PowerShell as administrator (right-click PowerShell in the Start menu and choose "Run as administrator"), and check whether it is already installed:
 
@@ -81,7 +85,36 @@ It does not start automatically after installing; open Docker Desktop from the S
 
 **From here on, run every command in the Ubuntu terminal** (open Ubuntu from the Start menu). Keep files in Ubuntu's own directories (such as `~/cyrano`), not under `/mnt/c`.
 
-**If a command fails, see the official documentation**: [Docker](https://docs.docker.com/engine/install/ubuntu/), [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/).
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+**Docker**. docker-compose is a separate package:
+
+```bash
+sudo pacman -S docker docker-compose
+```
+
+```bash
+sudo systemctl enable --now docker.service
+```
+
+Let the current user run Docker without `sudo` (the `docker` group is equivalent to administrator rights):
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Log out and back in (to apply it to the current terminal right away, run `newgrp docker`), then check; seeing Hello from Docker means Docker is installed:
+
+```bash
+docker run hello-world
+```
+
+</details>
+
+**If a command fails, see the official documentation**: [Docker](https://docs.docker.com/engine/install/ubuntu/), [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/), [Arch Wiki: Docker](https://wiki.archlinux.org/title/Docker).
 
 ## Step 2: Start the server container
 
@@ -95,9 +128,12 @@ mkdir -p ~/cyrano && cd ~/cyrano
 curl -L -o compose.yaml https://github.com/finderlzy/cyrano/raw/main/compose.yaml
 ```
 
-**Mainland China**: Docker Hub cannot be reached directly from mainland China, so Docker must go through a proxy. If your proxy software runs in TUN (global) mode, nothing needs to be configured; otherwise configure it as below before pulling. Replace `<proxy>` with your proxy software's HTTP proxy address, such as `http://127.0.0.1:7890`.
+**Mainland China**: Docker Hub cannot be reached directly from mainland China, so Docker must go through a proxy. If your proxy software runs in TUN (global) mode, nothing needs to be configured; otherwise try pulling first; if it goes through, no configuration is needed, and if it stalls, configure it as below and retry (the same for Ubuntu and Arch Linux). Replace `<proxy>` with your proxy software's HTTP proxy address, such as `http://127.0.0.1:7890`.
 
-On Ubuntu, configure the proxy for the Docker daemon:
+<details>
+<summary>Ubuntu, Arch Linux</summary>
+
+On Ubuntu and Arch Linux, configure the proxy for the Docker daemon:
 
 ```bash
 sudo mkdir -p /etc/systemd/system/docker.service.d
@@ -111,7 +147,14 @@ printf '[Service]\nEnvironment="HTTP_PROXY=<proxy>"\nEnvironment="HTTPS_PROXY=<p
 sudo systemctl daemon-reload && sudo systemctl restart docker
 ```
 
+</details>
+
+<details>
+<summary>Windows (WSL2)</summary>
+
 On Windows, if your proxy software sets the system proxy, Docker Desktop picks it up by default and nothing needs to be configured. Otherwise set it in Docker Desktop's settings: Resources → Proxies, choose Manual configuration for Docker Desktop proxy, fill `<proxy>` into both the HTTP and HTTPS fields, and click Apply.
+
+</details>
 
 If it does not work, see the official documentation: [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/), [Docker Desktop proxy settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/).
 
