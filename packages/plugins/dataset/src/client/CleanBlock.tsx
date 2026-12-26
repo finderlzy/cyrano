@@ -1,25 +1,37 @@
-// 清洗校对这一步：清洗时上面显示流水线各步（去背景音、去混响、切片、识别）的状态，下面按切片校对。
-// 流程卡片只在清洗中或失败时出现，清洗完成后只留切片表。
-// 出错写在这一步里，说清是哪个文件、哪一步出了什么错，给出“从这一步继续”“跳过这一步”（只对可跳过的）“看日志”；
-// 继续就是重试这个任务：已完成的步骤和已处理完的素材不重跑。
-// 出错的显示、继续和看日志是任务进度组件自带的，这里只改按钮上的字、加上“跳过这一步”。
+// 清洗校对这一步：上面一排四个步骤块（去背景音、去混响、切片、语音识别），下面按切片校对。
+// 每块只有名字、状态和一个按钮：做这一步（从这一步一直做到识别）、重试这一步（失败或取消后继续），
+// 失败步骤的下一个块可以跳过失败步骤接着做；声明了自带切片的块可以撤回。
+// 点语音识别而素材还没在 cyrano 里切片时，先弹提醒，让用户选自带、直接识别还是去切片。
+// 出错写在这一步里，原因、重试和看日志由任务进度组件给出；清洗完成后把位置留给切片表。
 import { useEffect, useRef, useState } from 'react'
-import { isTaskActive, type PreprocessStep } from '@cyrano/shared'
-import type { Task } from '@cyrano/shared'
-import { ComputeHintView, TaskProgress, apiGet, apiRequest, taskStore, useComputeHint, useTask, type StepBlockProps } from '@cyrano/client-util'
+import { isTaskActive, type Material, type PreprocessStep, type Task } from '@cyrano/shared'
+import {
+  ComputeHintView,
+  TaskProgress,
+  apiGet,
+  apiPatch,
+  apiRequest,
+  retryTask,
+  taskStore,
+  useComputeHint,
+  useTask,
+  type StepBlockProps,
+} from '@cyrano/client-util'
 import { ImportCleanedButton } from './ImportCleaned'
+import { SliceReminder } from './SliceReminder'
 import { Slices } from './Slices'
+import { StepRow } from './StepRow'
 import { UseDirectButton } from './UseDirect'
 import { useDataset } from './useDataset'
-import { canSkipStep, canUseDirectly, cleanReport, messageOf, resumeStep, stepCardLabels, stepCardStates } from './view'
+import { canUseDirectly, cleanReport, messageOf, reminderOrder, stepActions, type SliceReminderChoice, type StepAction } from './view'
 
 export function CleanBlock({ character, revision, changed, expanded, report }: StepBlockProps) {
   const compute = useComputeHint()
   const { dataset, error: loadError } = useDataset(character.id, revision)
   const task = useTask(dataset?.taskId ?? null)
   const [steps, setSteps] = useState<PreprocessStep[]>([])
-  const [skip, setSkip] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [reminder, setReminder] = useState<{ action: StepAction; order: SliceReminderChoice[] } | null>(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -30,12 +42,14 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
 
   useEffect(() => {
     apiGet<PreprocessStep[]>('/api/preprocess/steps')
-      .then((list) => alive.current && setSteps(list))
+      .then((list) => {
+        if (alive.current) setSteps(list)
+      })
       .catch((reason) => alive.current && setError(messageOf(reason)))
   }, [revision])
 
   // 清洗任务结束（成功、失败或取消）时让大家重读一次，拿到新的数据集状态；
-  // 在任务卡片上点了重试：任务又排上了，数据集回到清洗中，同样重读。
+  // 重试后任务又排上了，数据集回到清洗中，同样重读。
   const wasActive = useRef(false)
   useEffect(() => {
     const status = task?.status
@@ -61,10 +75,11 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
     dataset?.sliceCount,
     dataset?.keptSliceCount,
     dataset?.unreviewedCount,
+    dataset?.presliced,
     task?.status,
   ])
 
-  const start = async () => {
+  const postPreprocess = async (skip: string[]) => {
     if (!dataset) return
     setError(null)
     try {
@@ -88,109 +103,122 @@ export function CleanBlock({ character, revision, changed, expanded, report }: S
     }
   }
 
+  const retryStep = async () => {
+    if (!task) return
+    setError(null)
+    try {
+      await retryTask(task.id)
+      changed()
+    } catch (reason) {
+      if (alive.current) setError(messageOf(reason))
+    }
+  }
+
+  const undoPresliced = async () => {
+    if (!dataset) return
+    setError(null)
+    try {
+      await apiPatch(`/api/datasets/${dataset.id}`, { presliced: false })
+      changed()
+    } catch (reason) {
+      if (alive.current) setError(messageOf(reason))
+    }
+  }
+
+  const runAction = async (action: StepAction) => {
+    if (!dataset) return
+    if (action.kind === 'retry') return retryStep()
+    if (action.kind === 'undo') return undoPresliced()
+    if (action.kind === 'skip') {
+      if (action.step) await skipStep(action.step)
+      return
+    }
+    const skip = action.skip ?? []
+    // 还没在 cyrano 里切片又要跳过切片：先取素材时长决定提醒选项的顺序。
+    if (skip.includes('slice') && !dataset.presliced) {
+      setError(null)
+      try {
+        const materials = await apiGet<Material[]>(`/api/datasets/${dataset.id}/materials`)
+        if (alive.current) setReminder({ action, order: reminderOrder(materials) })
+      } catch (reason) {
+        if (alive.current) setError(messageOf(reason))
+      }
+      return
+    }
+    await postPreprocess(skip)
+  }
+
+  const pickReminder = async (choice: SliceReminderChoice) => {
+    if (!dataset || !reminder) return
+    const { action } = reminder
+    setReminder(null)
+    if (choice === 'slice') {
+      const index = steps.findIndex((step) => step.id === 'slice')
+      if (index < 0) return
+      await postPreprocess(steps.slice(0, index).map((step) => step.id))
+      return
+    }
+    if (choice === 'declared') {
+      setError(null)
+      try {
+        await apiPatch(`/api/datasets/${dataset.id}`, { presliced: true })
+        changed()
+      } catch (reason) {
+        if (alive.current) setError(messageOf(reason))
+        return
+      }
+    }
+    await postPreprocess(action.skip ?? [])
+  }
+
   if (!dataset || !current) return loadError ? <div className="notice notice-error">{loadError}</div> : null
 
   const busy = dataset.status === 'preprocessing'
-  const cards = stepCardStates(steps, dataset, task)
+  const canStart = !busy && dataset.pendingMaterialCount > 0
   const showTask = task && (busy || task.status !== 'succeeded')
-  // 流程卡片只在清洗中或失败时有用；全部完成后收起来，把位置留给切片表。
-  const showCards = busy || task?.status === 'failed'
   const shownError = error ?? loadError
-  const resume = resumeStep(task)
-  const resumeLabel = resume ? `从${resume.name}继续` : undefined
+  const blocks = stepActions(steps, dataset, task)
+  const items = blocks.map((block) => ({
+    step: steps.find((step) => step.id === block.id)!,
+    state: block.state,
+    action: block.action ? { ...block.action, disabled: block.action.kind === 'run' && compute.blocked } : null,
+  }))
+  const hasStepPrimary = items.some((item) => item.action?.primary)
 
   return (
-    <div className="stack" data-testid="clean-block">
+    <div className="stack clean-block" data-testid="clean-block">
       {current.state === 'blocked' ? <p className="muted small">{current.hint}。</p> : null}
 
-      {showCards ? (
-        <div className="clean-cards" data-testid="preprocess-steps">
-          {steps.map((step) => {
-            const card = cards.find((item) => item.id === step.id)!
-            const canSkip = step.skippable && dataset.pendingMaterialCount > 0 && !busy
-            return (
-              <div key={step.id} className={`clean-card clean-card-${card.state}`} data-testid={`step-${step.id}`} data-state={card.state}>
-                <div className="clean-card-name">{step.title}</div>
-                <span className="muted small" data-testid={`step-state-${step.id}`}>
-                  {stepCardLabels[card.state]}
-                </span>
-                {canSkip ? (
-                  <label className="small">
-                    <input
-                      type="checkbox"
-                      data-testid={`step-skip-${step.id}`}
-                      checked={skip.includes(step.id)}
-                      onChange={(event) =>
-                        setSkip((old) => (event.target.checked ? [...old, step.id] : old.filter((id) => id !== step.id)))
-                      }
-                    />{' '}
-                    跳过
-                  </label>
-                ) : null}
-              </div>
-            )
-          })}
-          {steps.length === 0 ? <p className="muted small">没有可用的清洗步骤，请先启用清洗步骤插件。</p> : null}
-        </div>
-      ) : null}
+      {steps.length ? (
+        <StepRow items={items} onAction={(action) => void runAction(action)} />
+      ) : (
+        <p className="muted small">没有可用的清洗步骤，请先启用清洗步骤插件。</p>
+      )}
+      {canStart ? <ComputeHintView hint={compute.hint} /> : null}
 
-      {showTask ? (
-        <TaskProgress
-          task={task}
-          title="清洗"
-          steps={false}
-          retryLabel={resumeLabel}
-          extraActions={
-            resume && canSkipStep(task, steps, resume.id) ? (
-              <button
-                type="button"
-                className="button"
-                data-testid="preprocess-skip-step"
-                onClick={() => void skipStep(resume.id)}
-              >
-                跳过{resume.name}
-              </button>
-            ) : null
-          }
-        />
-      ) : null}
+      {showTask && task ? <TaskProgress task={task} title="清洗" steps={false} actions={busy} /> : null}
       {shownError ? (
         <div className="notice notice-error" data-testid="preprocess-error">
           {shownError}
         </div>
       ) : null}
 
-      <div className="row-wrap" data-testid="clean-actions">
-        {!busy && dataset.pendingMaterialCount > 0 ? (
-          <button
-            type="button"
-            className="button"
-            data-testid="preprocess-start"
-            disabled={!steps.length || compute.blocked}
-            onClick={() => void start()}
-          >
-            {task?.status === 'failed' ? '重新清洗' : '开始清洗'}
-          </button>
-        ) : null}
-        {!busy && dataset.pendingMaterialCount > 0 ? <ComputeHintView hint={compute.hint} /> : null}
-        <span className="muted small" data-testid="clean-summary">
-          只清洗还没清洗过的素材，已有的切片不动。
-        </span>
-      </div>
-
-      <div className="row-wrap muted small" data-testid="clean-extra-actions">
-        <span>已经有清洗好的音频？</span>
+      <div className="row-wrap clean-links" data-testid="clean-extra-actions">
         <ImportCleanedButton dataset={dataset} disabled={busy} onChanged={changed} testid="import-cleaned" link />
+        {canUseDirectly(dataset) ? (
+          <span data-testid="use-direct-entry">
+            <UseDirectButton dataset={dataset} onChanged={changed} link />
+          </span>
+        ) : null}
       </div>
 
-      {canUseDirectly(dataset) ? (
-        <div className="row-wrap muted small" data-testid="use-direct-entry">
-          <span>素材本来就是切好的干净短音频？</span>
-          <UseDirectButton dataset={dataset} onChanged={changed} />
-        </div>
+      {expanded && dataset.sliceCount > 0 ? (
+        <Slices dataset={dataset} busy={busy} onChange={changed} primary={!hasStepPrimary} />
       ) : null}
 
-      {expanded && dataset.sliceCount > 0 ? <Slices dataset={dataset} busy={busy} onChange={changed} /> : null}
+      {reminder ? (
+        <SliceReminder order={reminder.order} onPick={(choice) => void pickReminder(choice)} onCancel={() => setReminder(null)} />
+      ) : null}
     </div>
   )
 }

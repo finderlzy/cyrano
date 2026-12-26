@@ -2,13 +2,14 @@
 // 素材变了数据集的版本号就变；正被清洗或训练使用时后端不让改，错误原样显示。
 import { useEffect, useRef, useState } from 'react'
 import type { Material } from '@cyrano/shared'
-import { apiGet, apiRequest, type StepBlockProps } from '@cyrano/client-util'
+import { HelpTip, apiGet, apiRequest, useTask, type StepBlockProps } from '@cyrano/client-util'
 import { ImportCleanedButton } from './ImportCleaned'
 import { useDataset } from './useDataset'
-import { formatDuration, materialReport, messageOf } from './view'
+import { materialReport, messageOf } from './view'
 
 export function MaterialBlock({ character, revision, changed, report }: StepBlockProps) {
   const { dataset, error: loadError } = useDataset(character.id, revision)
+  const task = useTask(dataset?.taskId ?? null)
   const [materials, setMaterials] = useState<Material[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -73,6 +74,11 @@ export function MaterialBlock({ character, revision, changed, report }: StepBloc
   }
 
   const shownError = error ?? loadError
+  // 清洗出错时任务错误里带着哪份素材出错；部分素材已清洗时，剩下没清洗的也标出来。
+  const failedId = task?.status === 'failed' && typeof task.error?.details.materialId === 'number' ? task.error.details.materialId : null
+  const failedReason = task?.status === 'failed' ? (task.error?.message ?? '清洗出错') : ''
+  const anyCleaned = materials?.some((item) => item.cleaned) ?? false
+  const isEmpty = materials !== null && materials.length === 0
 
   return (
     <div className="stack" data-testid="materials">
@@ -92,7 +98,7 @@ export function MaterialBlock({ character, revision, changed, report }: StepBloc
           ) : null}
         </div>
         <div className="row-wrap">
-          <label className="button">
+          <label className={isEmpty ? 'button button-primary' : 'button button-quiet'}>
             新增素材
             <input
               ref={input}
@@ -105,7 +111,7 @@ export function MaterialBlock({ character, revision, changed, report }: StepBloc
               onChange={(event) => void send(event.target.files, 'POST', input.current)}
             />
           </label>
-          <label className="button">
+          <label className="button button-quiet">
             整体更换
             <input
               ref={replaceInput}
@@ -129,12 +135,21 @@ export function MaterialBlock({ character, revision, changed, report }: StepBloc
       <ul className="list">
         {materials?.map((item) => (
           <li key={item.id} className="list-item" data-testid={`material-item-${item.id}`}>
-            <div>
+            <div className="row-wrap">
               <strong>{item.name}</strong>
-              <div className="muted small">
-                {formatDuration(item.duration)}，{(item.size / 1024 / 1024).toFixed(1)} MB，
-                <span data-testid={`material-cleaned-${item.id}`}>{item.cleaned ? '已清洗' : '没清洗'}</span>
-              </div>
+              {failedId === item.id ? (
+                <span className="mark-tag mark-error" tabIndex={0} data-testid={`material-mark-${item.id}`}>
+                  <span className="mark-dot" />
+                  清洗出错
+                  <span className="mark-tip" role="tooltip">
+                    {failedReason}
+                  </span>
+                </span>
+              ) : !item.cleaned && anyCleaned ? (
+                <span className="mark-tag mark-muted" data-testid={`material-mark-${item.id}`}>
+                  没清洗
+                </span>
+              ) : null}
             </div>
             <button
               type="button"
@@ -160,7 +175,7 @@ export function MaterialBlock({ character, revision, changed, report }: StepBloc
           >
             删除数据集
           </button>
-          <span className="muted small">清空素材和切片，已训练的模型保留，版本号第一段加 1。</span>
+          <HelpTip>清空素材和切片，已训练的模型保留，版本号第一段加 1。</HelpTip>
         </div>
       ) : null}
     </div>

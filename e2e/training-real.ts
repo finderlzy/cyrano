@@ -178,7 +178,7 @@ try {
 
   console.log('二、页面上发起清洗：四个步骤都是真实的模型和脚本')
   await page.getByTestId('step-dereverb').waitFor()
-  await page.getByTestId('preprocess-start').click()
+  await page.getByTestId('step-action-separate').click()
   const { taskId: preprocessTaskId } = await latestDataset()
   const cleaned = await waitTask(preprocessTaskId)
   check(cleaned.status === 'succeeded', `清洗成功：${cleaned.steps.map((step) => step.name).join(' → ')}`)
@@ -281,7 +281,7 @@ try {
   await page.getByTestId('material-upload').setInputFiles(short)
   await page.getByTestId('dataset-summary').getByText('1 份没清洗').waitFor()
   check((await page.getByTestId('step-dereverb').count()) === 0 && (await page.getByTestId('step-separate').count()) === 1, '页面上的清洗步骤里没有去混响')
-  await page.getByTestId('preprocess-start').click()
+  await page.getByTestId('step-action-separate').click()
   const second = await latestDataset()
   const noDereverb = await waitTask(second.taskId)
   const log = (await call('GET', `/api/tasks/${noDereverb.id}/log`)).body.lines.join('\n')

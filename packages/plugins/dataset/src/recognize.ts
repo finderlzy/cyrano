@@ -50,19 +50,24 @@ export function reRecognizeTask({
           const file = `${slice.id}.wav`
           // 同一块磁盘上用硬链接，省得复制；不行再复制。
           await link(slice.path, join(input, file)).catch(() => copyFile(slice.path, join(input, file)))
-          items.push({ slice, item: { materialId: slice.id, input, output, texts: {} } })
+          items.push({ slice, item: { materialId: slice.id, name: `第 ${slice.index} 段`, input, output, texts: {} } })
         }
         log(`重新识别：${items.length} 段切片`)
         const updates: Array<{ id: number; text: string }> = []
         if (provider.runMany) {
+          // 插件逐份报做完时给的文本先记下，和返回的合在一起用。
+          const reported: Record<number, Record<string, string>> = {}
           const result = await provider.runMany({
             dataset: { id: dataset.id, characterId: dataset.characterId, language: dataset.language },
             items: items.map(({ item }) => item),
             signal,
             progress,
             log,
+            async done(materialId, texts) {
+              if (texts) reported[materialId] = texts
+            },
           })
-          const texts = result?.texts ?? {}
+          const texts = { ...reported, ...result?.texts }
           for (const { slice } of items) {
             const text = texts[slice.id]?.[`${slice.id}.wav`]
             if (text !== undefined) updates.push({ id: slice.id, text })

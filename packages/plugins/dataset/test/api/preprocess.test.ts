@@ -64,10 +64,10 @@ async function freshDataset(language: 'zh' | 'ja' = 'zh') {
 }
 
 describe('清洗步骤 GET /api/preprocess/steps', () => {
-  it('按流水线顺序列出四个步骤，只有去混响可跳过', async () => {
+  it('按流水线顺序列出四个步骤，去背景音、去混响和切片可跳过，识别不可跳过', async () => {
     const list = await steps()
     expect(list.map((step) => step.id)).toEqual(['separate', 'dereverb', 'slice', 'asr'])
-    expect(list.map((step) => step.skippable)).toEqual([false, true, false, false])
+    expect(list.map((step) => step.skippable)).toEqual([true, true, true, false])
     expect(list.map((step) => step.plugin)).toEqual(['separate', 'dereverb', 'slice', 'asr'])
     for (const step of list) expect(step.title).toBeTruthy()
   })
@@ -125,6 +125,40 @@ describe('发起清洗 POST /api/datasets/{id}/preprocess', () => {
     expect(scripts).not.toContain('dereverb.py')
   })
 
+  it('整批：每一步的脚本只起一次，几份素材一起交去', async () => {
+    const character = await h.character('整批清洗')
+    const dataset = await h.dataset(character.id)
+    const a = await h.material(dataset.id, makeTone({ seconds: 8, amplitude: 0.5 }), 'a.wav')
+    const b = await h.material(dataset.id, makeTone({ seconds: 8, amplitude: 0.5 }), 'b.wav')
+    const before = readFakeCalls(h.root).length
+    const started = await h.preprocess(dataset.id)
+    expect((await h.waitTask(started.taskId!)).status).toBe('succeeded')
+    const calls = readFakeCalls(h.root).slice(before)
+    const both = [`${a.id}/${a.id}.wav`, `${b.id}/${b.id}.wav`]
+    for (const script of ['separate.py', 'dereverb.py', 'slice.py']) {
+      const ran = calls.filter((call) => call.script === script)
+      expect(ran).toHaveLength(1)
+      expect(ran[0]!.inputs).toEqual(both)
+    }
+    const log = (await h.request(`/api/tasks/${started.taskId}/log`)).body.lines.join('\n')
+    expect(log).toContain('去混响：2 份素材，共 2 个文件，一次做完')
+    expect(log).toContain('去混响：b.wav（第 2/2 份）')
+    // 切片按素材认领：a 切 2 段、b 切 2 段。
+    const slices = (await h.request(`/api/datasets/${dataset.id}/slices`)).body.items
+    expect(slices.map((slice: { materialId: number }) => slice.materialId)).toEqual([a.id, a.id, b.id, b.id])
+  })
+
+  it('跳过去背景音和去混响：只切片和识别，两个脚本都没跑', async () => {
+    const { dataset } = await freshDataset()
+    const before = readFakeCalls(h.root).length
+    const started = await h.preprocess(dataset.id, { skip: ['separate', 'dereverb'] })
+    const task = await h.waitTask(started.taskId!)
+    expect(task.status).toBe('succeeded')
+    expect(task.steps.map((step) => step.id)).toEqual(['slice', 'asr'])
+    expect(readFakeCalls(h.root).slice(before).map((call) => call.script)).toEqual(['slice.py', 'asr.py'])
+    expect(await h.dataset(dataset.characterId)).toMatchObject({ sliceCount: 3 })
+  })
+
   it('关掉去混响插件：步骤列表和流水线里都没有这一步；开回来又有了', async () => {
     expect((await h.setPlugin('dereverb', false)).status).toBe(200)
     try {
@@ -170,10 +204,23 @@ describe('发起清洗 POST /api/datasets/{id}/preprocess', () => {
     const unknown = await h.send('POST', `/api/datasets/${dataset.id}/preprocess`, { skip: ['nope'] })
     expect(unknown.status).toBe(422)
     expect(unknown.body.code).toBe('unknown_preprocess_step')
-    const required = await h.send('POST', `/api/datasets/${dataset.id}/preprocess`, { skip: ['slice'] })
+    const required = await h.send('POST', `/api/datasets/${dataset.id}/preprocess`, { skip: ['asr'] })
     expect(required.status).toBe(422)
     expect(required.body.code).toBe('preprocess_step_required')
     expect((await h.request(`/api/datasets/${dataset.id}`)).body.pendingMaterialCount).toBe(1)
+  })
+
+  it('跳过切片：只做去背景音、去混响和识别，切片脚本不跑', async () => {
+    const { dataset } = await freshDataset()
+    const before = readFakeCalls(h.root).length
+    const started = await h.preprocess(dataset.id, { skip: ['slice'] })
+    const task = await h.waitTask(started.taskId!)
+    expect(task.status).toBe('succeeded')
+    expect(task.steps.map((step) => step.id)).toEqual(['separate', 'dereverb', 'asr'])
+    const scripts = readFakeCalls(h.root).slice(before).map((call) => call.script)
+    expect(scripts).not.toContain('slice.py')
+    expect(scripts).toContain('asr.py')
+    expect(await h.dataset(dataset.characterId)).toMatchObject({ pendingMaterialCount: 0 })
   })
 
   it('404：数据集不存在', async () => {
@@ -305,5 +352,63 @@ describe('发起清洗 POST /api/datasets/{id}/preprocess', () => {
     expect((await h.send('POST', `/api/datasets/${dataset.id}/preprocess`, {})).body.code).toBe('dataset_nothing_to_preprocess')
     const slices = (await h.request(`/api/datasets/${dataset.id}/slices`)).body.items
     expect(slices.every((slice: { materialId: number }) => slice.materialId === keep.id)).toBe(true)
+  })
+})
+
+describe('用户声明已切好：presliced 与 PATCH /api/datasets/{id}', () => {
+  const patch = (id: number, body: unknown) => h.send('PATCH', `/api/datasets/${id}`, body)
+
+  it('读写 presliced：true / false 都能存，不改版本号；设回 false 就是撤回', async () => {
+    const { dataset } = await freshDataset()
+    const set = await patch(dataset.id, { presliced: true })
+    expect(set.status).toBe(200)
+    expect(set.body).toMatchObject({ id: dataset.id, presliced: true, version: dataset.version })
+    expect((await h.dataset(dataset.characterId)).presliced).toBe(true)
+    const undone = await patch(dataset.id, { presliced: false })
+    expect(undone.status).toBe(200)
+    expect(undone.body.presliced).toBe(false)
+    expect((await h.dataset(dataset.characterId)).presliced).toBe(false)
+  })
+
+  it('400：presliced 缺失或不是布尔值；404：数据集不存在', async () => {
+    const { dataset } = await freshDataset()
+    expect((await patch(dataset.id, {})).status).toBe(400)
+    expect((await patch(dataset.id, { presliced: 'yes' })).status).toBe(400)
+    const missing = await patch(9999, { presliced: true })
+    expect(missing.status).toBe(404)
+    expect(missing.body.code).toBe('dataset_not_found')
+  })
+
+  it('presliced 为真时发起清洗自动去掉切片：任务里没有 slice，切片脚本不跑；撤回后又恢复切片', async () => {
+    const { dataset } = await freshDataset()
+    await patch(dataset.id, { presliced: true })
+    const before = readFakeCalls(h.root).length
+    const started = await h.preprocess(dataset.id)
+    const task = await h.waitTask(started.taskId!)
+    expect(task.status).toBe('succeeded')
+    expect(task.steps.map((step) => step.id)).toEqual(['separate', 'dereverb', 'asr'])
+    expect(readFakeCalls(h.root).slice(before).map((call) => call.script)).not.toContain('slice.py')
+    // 再传一份新素材并撤回声明：之后的清洗照常做切片。
+    await h.material(dataset.id, makeTone({ seconds: 8, amplitude: 0.5 }), 'next.wav')
+    await patch(dataset.id, { presliced: false })
+    const again = await h.preprocess(dataset.id)
+    const second = await h.waitTask(again.taskId!)
+    expect(second.status).toBe('succeeded')
+    expect(second.steps.map((step) => step.id)).toEqual(['separate', 'dereverb', 'slice', 'asr'])
+  })
+
+  it('整体更换素材和删除数据集都会把 presliced 清零', async () => {
+    const { character, dataset } = await freshDataset()
+    await patch(dataset.id, { presliced: true })
+    expect((await h.dataset(character.id)).presliced).toBe(true)
+    const replaced = await h.upload(`/api/datasets/${dataset.id}/materials`, { file: makeTone({ seconds: 8, amplitude: 0.5 }) }, 'new.wav', 'PUT')
+    expect(replaced.status).toBe(200)
+    expect((await h.dataset(character.id)).presliced).toBe(false)
+
+    await patch(dataset.id, { presliced: true })
+    const removed = await h.send('DELETE', `/api/datasets/${dataset.id}`)
+    expect(removed.status).toBe(200)
+    expect(removed.body.presliced).toBe(false)
+    expect((await h.dataset(character.id)).presliced).toBe(false)
   })
 })

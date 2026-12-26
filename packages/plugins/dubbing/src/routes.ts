@@ -297,11 +297,18 @@ export function registerRoutes(ctx: Context, { store, lineSources, voiceSources,
       })
     }
 
-    return launchSynthesis(project, selected)
+    return launchSynthesis(project, selected, options.force === true)
   }
 
-  /** 把这些句子放进一个合成任务。用到的角色、模型、参考音频在任务结束前不能删。 */
-  const launchSynthesis = (project: DubbingRow, selected: DubbingLine[]): { taskId: number; lineIds: number[]; count: number } => {
+  /**
+   * 把这些句子放进一个合成任务。用到的角色、模型、参考音频在任务结束前不能删。
+   * force 写进任务参数：重试时照样知道这些句子要重做，不会因为“已就绪”被跳过。
+   */
+  const launchSynthesis = (
+    project: DubbingRow,
+    selected: DubbingLine[],
+    force: boolean,
+  ): { taskId: number; lineIds: number[]; count: number } => {
     const uses = [{ type: 'character', id: project.character_id }]
     for (const line of selected) {
       const scope = line.voiceSource ? (voiceSources.get(line.voiceSource)?.scope ?? 'line') : 'line'
@@ -319,7 +326,7 @@ export function registerRoutes(ctx: Context, { store, lineSources, voiceSources,
       belongsTo: { type: 'dubbing', id: project.id },
       uses: unique,
       steps: synthesisSteps,
-      payload: { dubbingId: project.id, lineIds: selected.map((line) => line.id) },
+      payload: { dubbingId: project.id, lineIds: selected.map((line) => line.id), force },
     })
     const lineIds = selected.map((line) => line.id)
     store.setLineTask(lineIds, task.id)
@@ -898,7 +905,7 @@ export function registerRoutes(ctx: Context, { store, lineSources, voiceSources,
     }
     const selected = store.allLines(project).filter((line) => line.needsRegenerate)
     if (!selected.length) throw AppError.conflict('没有需要重新生成的句子', ErrorCodes.dubbingNothingToSynthesize)
-    json(res, 202, launchSynthesis(project, selected))
+    json(res, 202, launchSynthesis(project, selected, false))
   })
 
   // ---- 预听 ----

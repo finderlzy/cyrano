@@ -27,7 +27,8 @@ import {
   type LineRow,
   type VersionRow,
 } from './store'
-import { synthesisTask } from './synthesis'
+import { synthesizingLines, type SynthesisNotes } from './state'
+import { synthesisTask, type SynthesisPayload } from './synthesis'
 
 export interface DubbingPluginConfig {
   /** 用户数据目录；视频、台词音频和导出结果放在它下面的 dubbings/。 */
@@ -126,6 +127,18 @@ export const plugin = {
       versions: ctx.database.defineTable<VersionRow>('dubbing_line_versions', versionSchema),
       exports: ctx.database.defineTable<ExportRow>('dubbing_exports', exportSchema),
       taskStatus: (taskId) => ctx.task.get(taskId)?.status,
+      // 合成中的句子从进行中的合成任务推出：参数里有、还没记为做完的。
+      synthesizingLines: (dubbingId) => {
+        const lines = new Set<number>()
+        for (const task of ctx.task.usersOf({ type: 'dubbing', id: dubbingId })) {
+          if (task.type !== 'dubbing') continue
+          const found = ctx.task.inspect<SynthesisPayload>(task.id)
+          if (!found) continue
+          const info = { status: found.task.status, lineIds: found.payload.lineIds, notes: found.notes as SynthesisNotes }
+          for (const id of synthesizingLines(info)) lines.add(id)
+        }
+        return lines
+      },
       defaultVoiceSource: (category) => voiceRegistry.first(category === 'convert' ? 'track' : 'line')?.id ?? null,
       activeTaskId: (dubbingId) => {
         const tasks = [

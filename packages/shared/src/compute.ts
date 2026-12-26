@@ -135,6 +135,83 @@ export interface ComputeServiceHandle {
   uploadFile(file: string): Promise<string>
 }
 
+// ---- 资源租约 ----
+// 三种寿命比任务长的占用（显卡、常驻推理服务、计算端工作区）都在这里登记：
+// 占用时登记，持有者定期续约，到期没人续约才算释放。实现见计算端插件的 ResourceRegistry。
+
+/** 三种资源。显卡只有一张，按“整张”算。 */
+export type ResourceKey =
+  | { kind: 'gpu' }
+  /** 常驻推理服务，如 gsv-tts。 */
+  | { kind: 'service'; name: string }
+  /** 计算端工作区。 */
+  | { kind: 'workspace'; id: string }
+
+/** 显卡的两种占法：独占（训练）和共用（推理服务、变声）。 */
+export type GpuMode = 'exclusive' | 'shared'
+
+export interface LeaseHolder {
+  /** 持有它的任务编号；不属于任何任务（常驻服务、导入时的检查）为 null。 */
+  task: number | null
+  /** 给人看的说法，例如“RVC 训练”“GSV 推理服务”。 */
+  label: string
+}
+
+export interface Lease {
+  id: string
+  resource: ResourceKey
+  /** 显卡和常驻服务有值（常驻服务算共用显卡），工作区为 null。 */
+  gpu: GpuMode | null
+  holder: LeaseHolder
+  /** 能不能被要走：给了 revoke 的能（推理服务停掉就行），训练、变声不能。 */
+  revocable: boolean
+  acquiredAt: string
+  renewedAt: string
+  /** 到这个时间还没续约就算放开。 */
+  expiresAt: string
+  /** 附带信息，例如工作区的计算端地址和运行编号。 */
+  data: Record<string, unknown>
+}
+
+export interface AcquireOptions {
+  label: string
+  /** 不给就取“当前任务”，不在任务里就是 null；明确给 null 表示不属于任何任务。 */
+  task?: number | null
+  /** 要显卡时必给；要常驻服务时默认 shared。 */
+  gpu?: GpuMode
+  /** 别人要整张显卡时调它让出；返回后算放开。 */
+  revoke?: (reason: string) => Promise<void>
+  /** 到期时长，默认 60 秒。 */
+  ttlMs?: number
+  /** 等资源空出来时，取消任务就不再等；不给就取当前任务的。 */
+  signal?: AbortSignal
+  data?: Record<string, unknown>
+}
+
+export interface LeaseHandle {
+  readonly lease: Lease
+  /** 续约。拿到后默认每三分之一到期时长自动续一次，直到放开或持有的任务结束。 */
+  renew(): void
+  /** 改附带信息（例如记下运行编号）。 */
+  update(data: Record<string, unknown>): void
+  release(): Promise<void>
+}
+
+export interface ResourceRegistry {
+  /**
+   * 申请。
+   * 独占显卡：先和计算端对账，再让能让出的占用让出，让不出的就等（取消才不等）。
+   * 共用显卡：有人独占时直接抛 409 gpu_busy，不排队。
+   */
+  acquire(resource: ResourceKey, options: AcquireOptions): Promise<LeaseHandle>
+  /** 申请、做事、放开（不论成败）。 */
+  using<T>(resource: ResourceKey, options: AcquireOptions, fn: (lease: LeaseHandle) => Promise<T>): Promise<T>
+  /** 现在的全部租约，给日志和排查接口用。 */
+  list(): Lease[]
+  /** 某个任务持有的租约全部放开（任务结束时兜底）。 */
+  releaseHeldBy(task: number): Promise<void>
+}
+
 /** 计算端地址的现状，给设置页显示；口令不出现在里面。 */
 export interface ComputeAddress {
   /** 现在在用的地址，不含口令。 */
@@ -154,6 +231,8 @@ export interface ComputeAddressInfo extends ComputeAddress {
 }
 
 export interface ComputeService {
+  /** 显卡、常驻服务、工作区的租约。换计算端地址时不丢。 */
+  readonly resources: ResourceRegistry
   status(): ComputeStatus
   /** 现在用的地址（不含口令）和来源。 */
   address(): ComputeAddress

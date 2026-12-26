@@ -73,9 +73,12 @@ else if (training[name] || existsSync(fakeScript)) {
   try {
     // failMessage 让这次失败带上指定的原因（例如显存不够），用来验证界面把原因写成人话。
     if (behaviour.failScript === name) throw new Error(behaviour.failMessage ?? `${name} failed (fake)`)
-    failOnBadFile()
+    const module = training[name] ? null : await import(pathToFileURL(fakeScript).href)
+    // 一份一份处理的替身（checksEachFile）做到那个文件才失败，前面做完的照常交出；其余的一开始就失败。
+    if (module?.checksEachFile) globalThis.fakeFailFile = failOnFile
+    else failOnBadFile()
     if (training[name]) await training[name](args)
-    else await (await import(pathToFileURL(fakeScript).href)).default(args)
+    else await module.default(args)
     process.exit(0)
   } catch (error) {
     console.error(`Traceback (fake): ${error instanceof Error ? error.message : error}`)
@@ -109,6 +112,12 @@ function failOnBadFile() {
   if (!bad || !dir) return
   const hit = walkInput(dir).find((file) => bad.includes(file) || bad.includes(basename(file)))
   if (hit) throw new Error(`cannot process ${hit} (fake)`)
+}
+
+// 替身做到某个文件时问一声：在 failFiles 里就失败，原因里只写文件名，和真脚本一样。
+function failOnFile(file) {
+  const bad = behaviour.failFiles?.[name]
+  if (bad && (bad.includes(file) || bad.includes(basename(file)))) throw new Error(`cannot process ${basename(file)} (fake)`)
 }
 
 // ---- 特征提取与训练的替身 ----

@@ -10,6 +10,7 @@ import type { GsvModel } from '@cyrano/shared'
 import type { MediaTools } from '@cyrano/server-util/media'
 import { pluginAsset } from '@cyrano/server-util'
 import { installFakeMedia } from '@cyrano/server-util/testing'
+import { ResourceRegistry } from '@cyrano/plugin-compute'
 
 const fakePython = fileURLToPath(new URL('../testing/fake-python.mjs', import.meta.url))
 
@@ -103,7 +104,7 @@ export function installFakeGsv(root: string, behaviour: FakeGsvBehaviour = {}): 
 export function installFakeScript(root: string, script: string, module: string): void {
   const dir = join(root, 'gsv', 'fake-scripts')
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, `${script}.mjs`), `export { default } from ${JSON.stringify(module)}\n`)
+  writeFileSync(join(dir, `${script}.mjs`), `export { default } from ${JSON.stringify(module)}\nexport * from ${JSON.stringify(module)}\n`)
 }
 
 /** 替身记下的每一次脚本运行：脚本文件名、参数，以及特征提取和训练用到的环境变量。 */
@@ -323,4 +324,20 @@ export async function startFakeCompute(
  */
 export function isTransferredCopy(remote: string, local: string, hostDataDir: string): boolean {
   return !remote.startsWith(hostDataDir) && existsSync(remote) && readFileSync(remote).equals(readFileSync(local))
+}
+
+/**
+ * 给计算端替身用的资源租约：不起定时器，对账时计算端上什么也没有。
+ * 替身对象要有 resources 字段，GSV 起推理服务、训练时都要经它登记。
+ */
+export function fakeResources(): ResourceRegistry {
+  return new ResourceRegistry({
+    timers: false,
+    probe: {
+      services: async () => [],
+      stopService: async () => undefined,
+      workspaces: async () => [],
+      deleteWorkspace: async () => undefined,
+    },
+  })
 }

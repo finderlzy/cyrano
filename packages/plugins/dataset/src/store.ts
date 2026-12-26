@@ -33,6 +33,8 @@ export interface DatasetRow extends Record<string, unknown> {
   version: string
   updated_at: string
   task_id: number | null
+  /** 用户声明素材已经切好：发起清洗时跳过切片。 */
+  presliced: number
   created_at: string
 }
 
@@ -72,6 +74,7 @@ export const datasetSchema = `
   version TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   task_id INTEGER,
+  presliced INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL`
 
 export const materialSchema = `
@@ -198,6 +201,7 @@ export class DatasetStore {
       version: row.version,
       updatedAt: row.updated_at,
       taskId: row.task_id,
+      presliced: row.presliced === 1,
       materialCount: materialRows.length,
       pendingMaterialCount: materialRows.filter((material) => material.cleaned === 0 && material.imported === 0).length,
       sliceCount: sliceRows.length,
@@ -242,6 +246,7 @@ export class DatasetStore {
       version,
       updated_at: now,
       task_id: null,
+      presliced: 0,
       created_at: now,
     })
     return this.view(row)
@@ -249,6 +254,12 @@ export class DatasetStore {
 
   setTask(id: number, taskId: number): void {
     this.options.datasets.update(id, { task_id: taskId })
+  }
+
+  /** 记下或撤回“用户声明素材已经切好”；不改版本号。 */
+  setPresliced(id: number, presliced: boolean): Dataset {
+    this.options.datasets.update(id, { presliced: presliced ? 1 : 0 })
+    return this.require(id)
   }
 
   /** 删掉记录和两处目录，不可撤回。 */
@@ -475,8 +486,8 @@ export class DatasetStore {
         slices.deleteWhere({ dataset_id: datasetId })
         const inserted = placed.map((values) => materials.insert(values))
         this.bump(datasetId, bumpForReplace(dataset.version))
-        // 旧的清洗中间产物对不上新素材了，引用它们的任务记录也不再有意义。
-        datasets.update(datasetId, { task_id: null })
+        // 旧的清洗中间产物对不上新素材了，引用它们的任务记录也不再有意义；“自带切片”也随之清零。
+        datasets.update(datasetId, { task_id: null, presliced: 0 })
         return inserted
       })
     } catch (error) {

@@ -442,6 +442,52 @@ describe('边合成边听', () => {
   })
 })
 
+describe('强制重新生成和通用重试', () => {
+  it('点名重新生成后取消，再用任务的“重试”：排队和运行时没做完的显示合成中，已就绪的也照样重做、只做一次', async () => {
+    const project = await subtitleProject(4)
+    await regenerate(project.id)
+    expect(await states(project.id)).toEqual(Array(4).fill('ready'))
+
+    updateFakeGsvBehaviour(h.root, { ttsDelayMs: 300 })
+    await h.host.ctx.get('gsv')?.stop()
+    const lineIds = (await h.lines(project.id)).items.map((line) => line.id)
+    const started = await h.send('POST', `/api/dubbings/${project.id}/synthesize`, { lineIds })
+    expect(started.status, JSON.stringify(started.body)).toBe(202)
+    const taskId = started.body.taskId as number
+    // 刚发起：点名的句子虽然已经就绪，也都显示合成中。
+    expect(await states(project.id)).toEqual(Array(4).fill('synthesizing'))
+    for (;;) {
+      const task = await h.task(taskId)
+      if ((task.steps[0]!.completed ?? 0) >= 1) break
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    }
+    expect((await h.request(`/api/tasks/${taskId}/cancel`, { method: 'POST' })).status).toBe(200)
+    expect((await h.waitTask(taskId)).status).toBe('cancelled')
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    // 取消后没有任务在做，旧音频还在，都显示就绪。
+    expect(await states(project.id)).toEqual(Array(4).fill('ready'))
+    const redone = (await h.lines(project.id)).items.filter((line) => line.versionCount === 2).map((line) => line.id)
+    expect(redone.length).toBeGreaterThanOrEqual(1)
+    expect(redone.length).toBeLessThan(4)
+
+    const retried = await h.request(`/api/tasks/${taskId}/retry`, { method: 'POST' })
+    expect(retried.status).toBe(202)
+    // 重试排队或运行中：这个任务里还没重做的句子显示合成中，已经重做过的显示就绪。
+    const during = (await h.lines(project.id)).items
+    for (const line of during) {
+      expect(line.state, `第 ${line.index + 1} 句`).toBe(redone.includes(line.id) ? 'ready' : 'synthesizing')
+    }
+    const done = await h.waitTask(taskId)
+    expect(done.status).toBe('succeeded')
+    expect(done.steps[0]).toMatchObject({ completed: 4 - redone.length, total: 4 - redone.length })
+    // 每句都正好重做了一次：没有因为“已就绪”被跳过，也没有重复做。
+    const after = (await h.lines(project.id)).items
+    expect(after.map((line) => [line.state, line.versionCount])).toEqual(Array(4).fill(['ready', 2]))
+    updateFakeGsvBehaviour(h.root, { ttsDelayMs: 0 })
+    await h.host.ctx.get('gsv')?.stop()
+  })
+})
+
 describe('生成历史', () => {
   async function versionsOf(id: number, lineId: number): Promise<DubbingLineVersion[]> {
     const reply = await h.request(`/api/dubbings/${id}/lines/${lineId}/versions`)

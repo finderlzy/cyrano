@@ -68,6 +68,20 @@ describe('GET /api/tasks', () => {
   })
 })
 
+describe('GET /api/tasks/summary', () => {
+  it('运行中、排队中、出错各几个，按全部任务数；不会被当成任务编号', async () => {
+    expect((await h.request('/api/tasks/summary')).body).toEqual({ running: 0, queued: 0, failed: 0 })
+    const first = await h.enqueue([step('a', 5)])
+    await h.enqueue([step('a', 5)])
+    const third = await h.enqueue([step('a', 5)])
+    await h.waitTask(first.id, (task) => task.status === 'running')
+    await h.send('POST', `/api/tasks/${third.id}/cancel`)
+    const reply = await h.request('/api/tasks/summary')
+    expect(reply.status).toBe(200)
+    expect(reply.body).toEqual({ running: 1, queued: 1, failed: 0 })
+  })
+})
+
 describe('GET /api/tasks/{id}', () => {
   it('返回完整的任务对象：类型、状态、步骤与进度、所属资源', async () => {
     const created = await h.enqueue([step('a', 1.5), step('b', 0.2)], { target: { type: 'training', id: 9 } })
@@ -94,6 +108,9 @@ describe('GET /api/tasks/{id}', () => {
     ])
     expect(done.startedAt).not.toBeNull()
     expect(done.finishedAt).not.toBeNull()
+    // 总进度和剩余时间由后端给出：成功为 1，不在运行就没有剩余时间；各步记下起止时间。
+    expect(done).toMatchObject({ progress: 1, remaining: null })
+    expect(done.steps.every((item) => item.startedAt !== null && item.finishedAt !== null)).toBe(true)
   })
 
   it('不存在 404，编号写法不对也是 404', async () => {

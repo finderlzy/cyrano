@@ -251,12 +251,13 @@ test('轮询：只在有没结束的任务时逐个读任务；全都结束了�
 
 // ---- 里程碑 10：进度、错误与日志 ----
 test('运行中的任务显示完成比例和剩余时间；日志实时滚动：停在底部就跟着滚，往上翻了就不自动跳到底', async ({ page }) => {
-  const id = await enqueue([{ id: 'a', name: '慢活', seconds: 20 }])
+  test.setTimeout(120_000)
+  const id = await enqueue([{ id: 'a', name: '慢活', seconds: 60 }])
   await page.goto('/characters')
   await openTasks(page)
-  // 超过 10 秒的操作：写出完成比例，过了刚开始的几秒再给剩余时间。
+  // 长操作：写出完成比例；剩余时间由后端估，报进度满 20 秒、数据够了才给。
   await expect(page.getByTestId(`task-percent-${id}`)).toContainText('%')
-  await expect(page.getByTestId(`task-remaining-${id}`)).toContainText('约剩', { timeout: 15_000 })
+  await expect(page.getByTestId(`task-remaining-${id}`)).toContainText('约剩', { timeout: 40_000 })
 
   await page.getByTestId(`task-log-toggle-${id}`).click()
   const log = page.getByTestId(`task-log-${id}`)

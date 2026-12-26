@@ -10,7 +10,6 @@ import {
   taskTypeLabel,
   progressPercent,
   taskTitle,
-  taskCounts,
   taskEntryLabel,
   taskOverallPercent,
   taskErrorText,
@@ -26,8 +25,10 @@ function task(id: number, status: TaskStatus, extra: Partial<Task> = {}): Task {
     type: 'probe',
     status,
     position: status === 'queued' ? 0 : null,
-    steps: [{ id: 'a', name: '第一步', status: status === 'running' ? 'running' : 'pending', progress: null, completed: null, total: null }],
+    steps: [{ id: 'a', name: '第一步', status: status === 'running' ? 'running' : 'pending', progress: null, completed: null, total: null, startedAt: null, finishedAt: null }],
     error: null,
+    progress: 0,
+    remaining: null,
     target: { type: 'thing', id },
     belongsTo: null,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -88,7 +89,7 @@ describe('任务轮询', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(api.calls).toEqual(['get:1'])
 
-    api.tasks.set(1, task(1, 'running', { steps: [{ id: 'a', name: '第一步', status: 'running', progress: 0.5, completed: null, total: null }] }))
+    api.tasks.set(1, task(1, 'running', { steps: [{ id: 'a', name: '第一步', status: 'running', progress: 0.5, completed: null, total: null, startedAt: null, finishedAt: null }] }))
     await vi.advanceTimersByTimeAsync(1500)
     expect(api.calls).toEqual(['get:1', 'get:1'])
     expect(store.get(1)!.steps[0]!.progress).toBe(0.5)
@@ -241,7 +242,7 @@ describe('显示文字', () => {
 
 describe('任务入口和浮层用的显示规则', () => {
   const steps = (...statuses: Array<[Task['steps'][number]['status'], number | null]>): Task['steps'] =>
-    statuses.map(([status, progress], index) => ({ id: `s${index}`, name: `步骤${index}`, status, progress, completed: null, total: null }))
+    statuses.map(([status, progress], index) => ({ id: `s${index}`, name: `步骤${index}`, status, progress, completed: null, total: null, startedAt: null, finishedAt: null }))
 
   it('任务标题用用户认得的叫法，没见过的类型原样显示', () => {
     expect(taskTitle('preprocess')).toBe('清洗')
@@ -255,21 +256,19 @@ describe('任务入口和浮层用的显示规则', () => {
     expect(taskTitle('probe')).toBe('probe')
   })
 
-  it('入口数字：运行中几个、排队几个、出错几个；没有任务时写没有任务', () => {
-    const tasks = [task(1, 'running'), task(2, 'queued'), task(3, 'queued'), task(4, 'failed'), task(5, 'succeeded'), task(6, 'cancelled')]
-    expect(taskCounts(tasks)).toEqual({ running: 1, queued: 2, failed: 1 })
+  it('入口数字（计数由后端给出）：运行中几个、排队几个、出错几个；没有任务时写没有任务', () => {
     expect(taskEntryLabel({ running: 1, queued: 2, failed: 1 })).toBe('运行中 1 · 排队 2')
     expect(taskEntryLabel({ running: 0, queued: 0, failed: 1 })).toBe('出错 1')
     expect(taskEntryLabel({ running: 0, queued: 0, failed: 0 })).toBe('没有任务')
     expect(taskEntryLabel({ running: 2, queued: 0, failed: 0 })).toBe('运行中 2 · 排队 0')
   })
 
-  it('整个任务的完成比例：已完成的步骤加上正在做的那步的进度；没有数据时为 null', () => {
-    expect(taskOverallPercent(task(1, 'succeeded', { steps: steps(['done', 1], ['done', 1]) }))).toBe(100)
-    expect(taskOverallPercent(task(1, 'running', { steps: steps(['done', 1], ['running', 0.5]) }))).toBe(75)
-    expect(taskOverallPercent(task(1, 'running', { steps: steps(['running', null], ['pending', null]) }))).toBe(0)
+  it('整个任务的完成比例：用后端给的总进度换成百分比；排队中没有数据时为 null', () => {
+    expect(taskOverallPercent(task(1, 'succeeded', { progress: 1, steps: steps(['done', 1], ['done', 1]) }))).toBe(100)
+    expect(taskOverallPercent(task(1, 'running', { progress: 0.75, steps: steps(['done', 1], ['running', 0.5]) }))).toBe(75)
+    expect(taskOverallPercent(task(1, 'running', { progress: 0.123, steps: steps(['running', null], ['pending', null]) }))).toBe(12)
     expect(taskOverallPercent(task(1, 'queued', { steps: steps(['pending', null]) }))).toBeNull()
-    expect(taskOverallPercent(task(1, 'failed', { steps: steps(['done', 1], ['failed', null]) }))).toBe(50)
+    expect(taskOverallPercent(task(1, 'failed', { progress: 0.5, steps: steps(['done', 1], ['failed', null]) }))).toBe(50)
   })
 
   it('出错文字：说明在哪一步、出了什么；没有失败步骤时只给原因', () => {

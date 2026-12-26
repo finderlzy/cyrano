@@ -31,6 +31,11 @@ export function registerRoutes(ctx: Context, queue: TaskQueue): void {
     json(res, 200, queue.list({ page, size, status: parseStatus(req.query), type }))
   })
 
+  // 顶栏的“运行中 N · 排队 M”：按全部任务数，不受列表分页影响。写在 /:id 之前，免得被当成编号。
+  ctx.server.get('/api/tasks/summary', async (_req, res) => {
+    json(res, 200, queue.summary())
+  })
+
   ctx.server.get('/api/tasks/:id', async (req, res) => {
     const id = taskId(req)
     const task = queue.get(id)

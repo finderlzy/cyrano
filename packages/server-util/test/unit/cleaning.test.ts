@@ -1,13 +1,14 @@
 // 清洗时传音频：大 WAV 压成 FLAC 再传，传完在计算端还原；压不了就原样传。
+// 一次处理多份素材：按大小分批，每批起一次脚本；做完一份交回一份，出错时说清是哪份。
 // 计算端用替身记录上传和运行；真 ffmpeg 在本机时再测一遍真压缩。
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ComputeRunOptions, ComputeWorkspace } from '@cyrano/shared'
+import type { ComputeRunOptions, ComputeService, ComputeWorkspace, PreprocessStepBatchContext } from '@cyrano/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { uploadAudioDir } from '../../src/cleaning'
+import { chunkItems, runCleaningScriptMany, uploadAudioDir } from '../../src/cleaning'
 
 let dir: string
 beforeEach(async () => {
@@ -134,5 +135,115 @@ describe.skipIf(!hasFfmpeg)('真的 ffmpeg', () => {
     expect(flac?.content.startsWith('fLaC')).toBe(true)
     expect(flac!.size).toBeLessThan(statSync(wav).size)
     expect(existsSync(wav)).toBe(true)
+  })
+})
+
+describe('按大小分批', () => {
+  it('保持先后，超过上限就另起一批；一份本身超过上限自成一批', () => {
+    expect(chunkItems([3, 3, 3, 9, 1, 1], (n) => n, 6)).toEqual([[3, 3], [3], [9], [1, 1]])
+    expect(chunkItems([], (n: number) => n, 6)).toEqual([])
+  })
+})
+
+/**
+ * 计算端替身：工作目录里的文件存在内存里；脚本替身按 in/ 下的子目录逐份“处理”，
+ * 每份输出 start、done 两行，产出一个文件；failAt 那份做到一半就失败，abortAt 那份做到一半就被取消。
+ */
+function fakeCompute(options: { failAt?: string; abortAt?: string; controller?: AbortController } = {}) {
+  const runs: string[][] = []
+  const compute = {
+    async withWorkspace<T>(fn: (ws: ComputeWorkspace) => Promise<T>): Promise<T> {
+      const files = new Map<string, string>()
+      const ws = {
+        upload: async (path: string, file: string) => void files.set(path, readFileSync(file, 'utf8')),
+        write: async (path: string, content: string) => void files.set(path, content),
+        uploadDir: async () => undefined,
+        run: async (run: ComputeRunOptions) => {
+          const groups = [...new Set([...files.keys()].filter((path) => path.startsWith('in/')).map((path) => path.split('/')[1]!))].sort()
+          runs.push(groups)
+          for (const group of groups) {
+            run.onLine?.(`start ${group}`)
+            run.onLine?.(`处理 ${group}`)
+            if (group === options.failAt) return { code: 1, stdout: '', stderr: `Traceback\ncannot process ${group}.wav` }
+            if (group === options.abortAt) {
+              options.controller?.abort()
+              throw new Error('任务已中止')
+            }
+            files.set(`out/${group}/${group}_0001.wav`, `切自 ${group}`)
+            run.onLine?.(`done ${group}`)
+          }
+          return { code: 0, stdout: '', stderr: '' }
+        },
+        downloadDir: async (dir: string, target: string) => {
+          const got: string[] = []
+          for (const [path, content] of files) {
+            if (!path.startsWith(`${dir}/`)) continue
+            const rel = path.slice(dir.length + 1)
+            mkdirSync(join(target, rel, '..'), { recursive: true })
+            writeFileSync(join(target, rel), content)
+            got.push(rel)
+          }
+          return got
+        },
+      } as unknown as ComputeWorkspace
+      return fn(ws)
+    },
+  } as unknown as ComputeService
+  return { compute, runs }
+}
+
+/** 几份素材，每份一个文件，大小是 size 字节；产出目录建好、空的。 */
+function batchOf(ids: number[], size: number, signal = new AbortController().signal) {
+  const done: number[] = []
+  const lines: string[] = []
+  const items = ids.map((id) => {
+    const input = join(dir, 'in', String(id))
+    const output = join(dir, 'out', String(id))
+    mkdirSync(input, { recursive: true })
+    mkdirSync(output, { recursive: true })
+    writeFileSync(join(input, `${id}.wav`), 'x'.repeat(size))
+    return { materialId: id, name: `素材${id}.wav`, input, output, texts: {} }
+  })
+  const batch: PreprocessStepBatchContext = {
+    dataset: { id: 1, characterId: 1, language: 'ja' },
+    items,
+    signal,
+    progress: () => undefined,
+    log: (line) => lines.push(line),
+    done: async (id) => void done.push(id),
+  }
+  return { batch, done, lines }
+}
+
+const script = { title: '去混响', scripts: '/nowhere', entry: 'dereverb.py', args: [] }
+
+describe('一次处理多份素材', () => {
+  it('按大小分批，每批起一次脚本；做完的都取回、交给流水线，日志写明第几份', async () => {
+    const { compute, runs } = fakeCompute()
+    const { batch, done, lines } = batchOf([1, 2, 3], 10)
+    await runCleaningScriptMany(compute, batch, script, { maxBytes: 20 })
+    expect(runs).toEqual([['1', '2'], ['3']])
+    expect(done).toEqual([1, 2, 3])
+    expect(readdirSync(join(dir, 'out', '3'))).toEqual(['3_0001.wav'])
+    expect(lines).toContain('去混响：素材3.wav（第 3/3 份）')
+    expect(lines).toContain('去混响：第 2/2 批，1 份素材')
+    expect(lines).toContain('处理 2')
+    expect(lines.some((line) => line.startsWith('start') || line.startsWith('done'))).toBe(false)
+  })
+
+  it('脚本出错：出错前做完的照样交回，错误里带上正在做的那份', async () => {
+    const { compute } = fakeCompute({ failAt: '2' })
+    const { batch, done } = batchOf([1, 2, 3], 10)
+    const error = await runCleaningScriptMany(compute, batch, script).catch((reason: unknown) => reason)
+    expect(error).toMatchObject({ details: { materialId: 2, exitCode: 1 } })
+    expect(done).toEqual([1])
+  })
+
+  it('被取消：取消前做完的也交回，继续时不用重做', async () => {
+    const controller = new AbortController()
+    const { compute } = fakeCompute({ abortAt: '2', controller })
+    const { batch, done } = batchOf([1, 2], 10, controller.signal)
+    await expect(runCleaningScriptMany(compute, batch, script)).rejects.toThrow('任务已中止')
+    expect(done).toEqual([1])
   })
 })

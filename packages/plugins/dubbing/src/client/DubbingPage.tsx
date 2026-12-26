@@ -119,7 +119,6 @@ export function DubbingPage({
           <div className="dub-list-head">
             <div>
               <h1>全部配音</h1>
-              <p className="muted small">一个工程一张卡片；做了多少、还差多少都写在上面。</p>
             </div>
             {projects?.length ? (
               <button type="button" className="button button-primary" data-testid="dubbing-new" onClick={() => setCreating(true)}>

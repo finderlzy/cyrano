@@ -220,6 +220,10 @@ class Roformer_Loader:
             mix = np.mean(mix, axis=0)  # if more than 2 channels, take mean
             print("Warning: Track has more than 1 channels, but model is mono, taking mean of all channels.")
 
+        # cyrano 改动：单声道素材读进来是一维的，双声道模型切块时取 mix.shape[1] 会 IndexError，复制成两个声道。
+        if isstereo and mix.ndim == 1:
+            mix = np.stack([mix, mix])
+
         mix_orig = mix.copy()
 
         mixture = torch.tensor(mix, dtype=torch.float32)

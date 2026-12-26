@@ -20,6 +20,7 @@ export const ErrorCodes = {
   internalError: 'internal_error',
   demoNoteNotFound: 'demo_note_not_found',
   environmentNotReady: 'environment_not_ready',
+  gpuBusy: 'gpu_busy',
   modelDownloadFailed: 'model_download_failed',
   commandFailed: 'command_failed',
   gsvUnavailable: 'gsv_unavailable',

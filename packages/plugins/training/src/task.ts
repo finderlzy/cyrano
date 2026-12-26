@@ -18,7 +18,8 @@ export const trainingSteps = [
   { id: 'extract', name: '特征提取' },
   { id: 'sovits', name: '声学模型训练' },
   { id: 'gpt', name: '语言模型训练' },
-  { id: 'register', name: '登记模型' },
+  // 登记只是几秒的事，权重 0：不占总进度，也不让剩余时间往它身上推。
+  { id: 'register', name: '登记模型', weight: 0 },
 ]
 
 interface Outputs {

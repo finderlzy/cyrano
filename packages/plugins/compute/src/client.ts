@@ -29,9 +29,11 @@ import {
   type ComputeServiceRequest,
   type ComputeStatus,
   type ComputeWorkspace,
+  type LeaseHandle,
 } from '@cyrano/shared'
-import { AppError, forwardScriptLine } from '@cyrano/server-util'
+import { AppError, currentTask, forwardScriptLine } from '@cyrano/server-util'
 import { ProcessError } from '@cyrano/server-util/process'
+import { ResourceRegistry, type ResourceProbe } from './resources'
 
 /** 一次脚本运行里，模型下载最多占整步进度的多少；剩下的留给脚本自己报。 */
 const MODEL_DOWNLOAD_SHARE = 0.25
@@ -63,6 +65,8 @@ export interface ComputeClientOptions {
   retryDelayMs?: number
   /** 起常驻进程时每次长轮询状态最多等多久，毫秒，默认 20000。经隧道访问时要远小于 100 秒。 */
   serviceWaitMs?: number
+  /** 资源租约。换计算端地址时要沿用，所以由外面给；不给就自己建一份（测试用）。 */
+  resources?: ResourceRegistry
 }
 
 /** 计算容器连不上或答非所问。不是业务错误，任务里显示为 task_failed。 */
@@ -118,6 +122,7 @@ export class ComputeClient {
   private readonly uploadRetries: number
   private readonly retryDelayMs: number
   private readonly serviceWaitMs: number
+  readonly resources: ResourceRegistry
 
   constructor(options: ComputeClientOptions) {
     const parsed = parseComputeAddress(options.url)
@@ -130,6 +135,31 @@ export class ComputeClient {
     this.retryDelayMs = options.retryDelayMs ?? 1000
     this.serviceWaitMs = options.serviceWaitMs ?? 20_000
     this.current = offline(this.url, '还没有连接过计算容器')
+    this.resources = options.resources ?? new ResourceRegistry({ probe: this.probe() })
+  }
+
+  /** 资源租约对账和清理要问、要动计算端的几件事。 */
+  probe(): ResourceProbe {
+    return {
+      services: async () => {
+        const status = await this.refresh()
+        if (!status.reachable) throw new ComputeUnavailable(status.error ?? '连不上计算容器')
+        return Object.entries(status.services)
+          .filter(([, service]) => service.status !== 'stopped')
+          .map(([name]) => name)
+      },
+      stopService: (name) => this.stopService(name),
+      workspaces: async () => {
+        const reply = await this.call('GET', '/health', undefined, 5000)
+        const list = (reply.body as { workspaces?: Array<{ id: string; processes: number }> } | null)?.workspaces
+        return (list ?? []).filter((item) => item.processes > 0).map((item) => item.id)
+      },
+      deleteWorkspace: async (id, data) => {
+        // 工作区在别的计算端上（地址换过了）就不动，这边没有它。
+        if (typeof data.url === 'string' && data.url !== this.url) return
+        await this.call('DELETE', `/workspaces/${id}`)
+      },
+    }
   }
 
   status(): ComputeStatus {
@@ -165,6 +195,8 @@ export class ComputeClient {
         services: Object.fromEntries(health.services.map((item) => [item.name, { id: item.id, status: item.status }])),
         error: null,
       }
+      // 常驻服务在跑就给它的租约续约；租约靠这个轮询活着。
+      this.resources.observeServices(health.services.filter((item) => item.status !== 'stopped').map((item) => item.name))
     } catch (error) {
       this.current = offline(this.url, error instanceof Error ? error.message : String(error))
     }
@@ -186,11 +218,28 @@ export class ComputeClient {
   async withWorkspace<T>(fn: (workspace: ComputeWorkspace) => Promise<T>): Promise<T> {
     const created = this.expect(await this.call('POST', '/workspaces'), 201)
     const id = created.id as string
+    // 工作区何时删由租约决定：放开租约时删，租约到期没人续约也删。
+    let lease: LeaseHandle
     try {
-      return await fn(this.workspace(id))
-    } finally {
+      lease = await this.resources.acquire({ kind: 'workspace', id }, { label: '计算端工作区', data: { url: this.url } })
+    } catch (error) {
+      // 没登记上（例如任务刚好在这时取消）：工作区已经建了，这里删掉，不留给计算端去清。
       await this.call('DELETE', `/workspaces/${id}`).catch(() => undefined)
+      throw error
     }
+    this.noteCompute({ url: this.url, workspace: id, run: null })
+    try {
+      return await fn(this.workspace(id, lease))
+    } finally {
+      await lease.release()
+    }
+  }
+
+  // 把计算端的地址、工作区号、运行编号记进当前任务（存库），不在任务里就不记。
+  private noteCompute(patch: Record<string, unknown>): void {
+    const scope = currentTask()
+    if (!scope) return
+    scope.note('compute', { ...(scope.notes().compute as Record<string, unknown> | undefined), ...patch })
   }
 
   async cache(file: string): Promise<string> {
@@ -287,7 +336,7 @@ export class ComputeClient {
 
   // ---- 工作目录 ----
 
-  private workspace(id: string): ComputeWorkspace {
+  private workspace(id: string, lease: LeaseHandle): ComputeWorkspace {
     const base = `/workspaces/${id}`
     const filePath = (path: string) => `${base}/files/${path.split('/').map(encodeURIComponent).join('/')}`
     const put = async (path: string, body: Readable | Buffer, digest: string, size: number, template?: boolean) => {
@@ -331,7 +380,7 @@ export class ComputeClient {
         await this.cache(file)
         this.expect(await this.call('POST', `${base}/links`, { path, sha256: await fileDigest(file) }), 201)
       },
-      run: (options) => this.run(base, options),
+      run: (options) => this.run(base, options, lease),
       list,
       download,
       downloadDir: async (dir, target) => {
@@ -401,7 +450,7 @@ export class ComputeClient {
     options.onProgress?.(1)
   }
 
-  private async run(base: string, options: ComputeRunOptions): Promise<ComputeRunResult> {
+  private async run(base: string, options: ComputeRunOptions, lease: LeaseHandle): Promise<ComputeRunResult> {
     if (options.signal?.aborted) throw new ProcessError('cancelled', '已中止')
     if (options.models?.length) {
       // 在工作目录里跑时，把工作目录 id 带给计算端。
@@ -423,7 +472,11 @@ export class ComputeClient {
       cwd: options.cwd,
     }
     const started = this.expect(await this.call('POST', `${base}/runs`, body), 201)
-    const runPath = `${base}/runs/${started.id as string}`
+    const runId = started.id as string
+    const runPath = `${base}/runs/${runId}`
+    // 运行编号记在租约和任务记录里，不只留在这个函数的局部变量里。
+    lease.update({ run: runId })
+    this.noteCompute({ run: runId })
     let aborted = false
     const cancel = () => {
       aborted = true

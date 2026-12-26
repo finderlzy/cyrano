@@ -3,6 +3,8 @@ GSV 官方说明里它额外去除混响，也能处理单声道的混响，适�
 经计算端在清洗环境里运行，只用环境里已有的依赖。去混响代码从 GSV 搬来，在同目录的 vendor/ 里。
 
 参数：输入目录、输出目录。处理后以原文件名（.wav）写进输出目录。
+输入目录可以按素材分子目录（一次处理多份素材），产出按同样的子目录写进输出目录。
+开始、做完一份素材各打印一行 “start 编号”“done 编号”。
 进度：每处理完一个文件打印一行 “progress 0.xx”。任何一个文件失败就以非 0 退出。
 """
 import os
@@ -59,23 +61,54 @@ def process(path, name, run):
         raise
 
 
-files = sorted(name for name in os.listdir(input_dir) if not name.startswith("."))
+def list_inputs(root):
+    """输入目录里的音频，按相对路径排好，数字按大小排（素材 9 在 10 前面）。
+    子目录是一批里的各份素材（目录名是素材编号），顶层直接放文件是只有一份。"""
+    found = []
+    for base, dirs, names in os.walk(root):
+        dirs[:] = sorted(name for name in dirs if not name.startswith("."))
+        for name in names:
+            if not name.startswith("."):
+                found.append(os.path.relpath(os.path.join(base, name), root).replace(os.sep, "/"))
+    return sorted(found, key=lambda rel: [(0, int(part)) if part.isdigit() else (1, part) for part in rel.split("/")])
+
+
+def group_of(rel):
+    """一批里的哪份素材；顶层的文件没有。"""
+    return rel.split("/")[0] if "/" in rel else None
+
+
+def mark(kind, group):
+    """开始、做完一份素材时告诉宿主：“start 编号”“done 编号”。做完的宿主先取回，之后出错也不用重做。"""
+    if group is not None:
+        print(f"{kind} {group}", flush=True)
+
+
+files = list_inputs(input_dir)
 work = tempfile.mkdtemp(prefix=".dereverb-", dir=output_dir)
+group = None
 try:
-    for index, name in enumerate(files):
+    for index, rel in enumerate(files):
+        if group_of(rel) != group:
+            mark("done", group)
+            group = group_of(rel)
+            mark("start", group)
+        name = os.path.basename(rel)
         shutil.rmtree(work, ignore_errors=True)
         a, b = os.path.join(work, "a"), os.path.join(work, "b")
         os.makedirs(a)
         os.makedirs(b)
-        source = os.path.join(input_dir, name)
+        source = os.path.join(input_dir, rel)
         process(source, name, lambda: model._path_audio_(source, a, b, "wav"))
         # 去掉混响后的人声文件名以 “vocal_” 开头；两个目录哪个装它随模型而定，都找一遍。
         produced = [os.path.join(d, f) for d in (a, b) for f in os.listdir(d) if f.startswith("vocal_")]
         if not produced:
             raise RuntimeError(f"没有得到去混响后的人声：{name}")
-        stem = os.path.splitext(name)[0]
-        shutil.move(produced[0], os.path.join(output_dir, stem + ".wav"))
+        target = os.path.join(output_dir, os.path.dirname(rel))
+        os.makedirs(target, exist_ok=True)
+        shutil.move(produced[0], os.path.join(target, os.path.splitext(name)[0] + ".wav"))
         print(f"progress {(index + 1) / len(files):.4f}", flush=True)
+    mark("done", group)
 finally:
     shutil.rmtree(work, ignore_errors=True)
     if torch.cuda.is_available():

@@ -20,6 +20,7 @@ import {
   type GsvTrainInput,
   type GsvTrainResult,
   type GsvWeightsInfo,
+  type LeaseHandle,
 } from '@cyrano/shared'
 import { AppError, pluginAsset } from '@cyrano/server-util'
 import { GsvExtensionRegistry } from './extensions'
@@ -92,6 +93,8 @@ export class GsvManager {
   private handle: ComputeServiceHandle | null = null
   // 拿到 handle 时计算端的地址；之后地址变了，handle 就作废。
   private handleComputeUrl: string | null = null
+  // 推理服务在资源租约里的登记。别人要独占显卡时，租约模块调 stop 来让出。
+  private lease: LeaseHandle | null = null
   private starting = false
   private loaded: Loaded | null = null
   // 在跑的这个推理服务是按哪份启动配置拉起的；扩展变了、和它对不上，就说明旧了。
@@ -112,7 +115,6 @@ export class GsvManager {
       compute: () => options.compute(),
       useGpu: () => options.compute().status().gpu,
       signal: this.controller.signal,
-      beforeTraining: () => this.stop(),
       ensureAvailable: () => this.ensureAvailable(),
     })
   }
@@ -262,7 +264,14 @@ export class GsvManager {
     this.handle = null
     this.loaded = null
     this.startedWith = null
-    if (handle) await this.options.compute().stopService(TTS_SERVICE)
+    const lease = this.lease
+    this.lease = null
+    // 还在启动（没有句柄、只有租约）时也要真的停，否则让出显卡落空。
+    try {
+      if (handle || lease) await this.options.compute().stopService(TTS_SERVICE)
+    } finally {
+      await lease?.release()
+    }
   }
 
   // 扩展给推理服务补的文件和环境变量。
@@ -353,6 +362,17 @@ export class GsvManager {
     if (this.handle && this.startedWith !== key) await this.stopServer()
     this.starting = this.handle === null
     try {
+      // 先登记再起：登记时有训练独占着显卡会直接报 409。服务停掉或计算端那边停了，租约随之放开或到期。
+      this.lease = await compute.resources.acquire(
+        { kind: 'service', name: TTS_SERVICE },
+        {
+          label: 'GSV 推理服务',
+          task: null,
+          gpu: 'shared',
+          revoke: () => this.stop(),
+          data: { url: compute.status().url },
+        },
+      )
       const gpt = await compute.cache(model.gptPath)
       const sovits = await compute.cache(model.sovitsPath)
       const gpu = compute.status().gpu
@@ -390,6 +410,8 @@ export class GsvManager {
       this.handleComputeUrl = this.options.compute().status().url
       return handle
     } catch (error) {
+      // 没起来：不留下一份没有服务的租约。
+      if (this.handle === null) await this.releaseLease()
       if (error instanceof AppError) throw error
       // 计算容器连不上了：问一次，确实不可用就按环境未就绪报。
       if (!(await compute.refresh()).reachable || !compute.available('gsv')) {
@@ -407,6 +429,12 @@ export class GsvManager {
     } finally {
       this.starting = false
     }
+  }
+
+  private async releaseLease(): Promise<void> {
+    const lease = this.lease
+    this.lease = null
+    await lease?.release()
   }
 
   // 传参考音频时计算容器说推理服务没了，按“推理服务已经停下”处理，重新要一个。

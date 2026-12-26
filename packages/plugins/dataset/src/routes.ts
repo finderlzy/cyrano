@@ -189,6 +189,16 @@ export function registerRoutes(ctx: Context, { store, registry, media }: RouteDe
     json(res, 200, store.require(parseId(idOf(req), datasetNotFound)))
   })
 
+  // 修改“用户声明素材已经切好”：设为 true 后发起清洗自动跳过切片，设回 false 就是撤回。
+  server.patch('/api/datasets/:id', async (req, res) => {
+    const id = parseId(idOf(req), datasetNotFound)
+    store.require(id)
+    const body = await readJsonObject(req)
+    if (typeof body.presliced !== 'boolean') throw AppError.badRequest('presliced 必须是 true 或 false')
+    ensureIdle(id, '不能修改数据集')
+    json(res, 200, store.setPresliced(id, body.presliced))
+  })
+
   server.delete('/api/datasets/:id', async (req, res) => {
     const id = parseId(idOf(req), datasetNotFound)
     store.require(id)
@@ -274,7 +284,9 @@ export function registerRoutes(ctx: Context, { store, registry, media }: RouteDe
     if (!materialIds.length) {
       throw AppError.conflict('素材都已经清洗过了，没有需要清洗的新素材', ErrorCodes.datasetNothingToPreprocess)
     }
-    const steps = available.filter((item) => !(skip as string[]).includes(item.id))
+    // 用户声明素材已经切好时，发起清洗自动去掉切片这一步，不用前端再传。
+    const skipped = dataset.presliced ? [...new Set([...(skip as string[]), 'slice'])] : (skip as string[])
+    const steps = available.filter((item) => !skipped.includes(item.id))
     if (!steps.length) throw AppError.conflict('没有可用的清洗步骤，请先启用清洗步骤插件', ErrorCodes.noPreprocessSteps)
 
     // 重新发起是新任务，从头做：之前任务留下的中间结果不再用。

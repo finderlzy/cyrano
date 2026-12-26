@@ -15,6 +15,7 @@ import type {
 import { ErrorCodes } from '@cyrano/shared'
 import { AppError } from '@cyrano/server-util'
 import { ComputeClient, parseComputeAddress } from './client'
+import { ResourceRegistry } from './resources'
 
 export const DEFAULT_COMPUTE_URL = 'http://127.0.0.1:3300'
 
@@ -32,6 +33,8 @@ export interface ComputePluginConfig {
 class ComputeServiceImpl extends Service implements ComputeService {
   private client: ComputeClient
   private saved: string | null
+  /** 租约放在这里而不是客户端里：换计算端地址、客户端重建时不丢。 */
+  readonly resources: ResourceRegistry
 
   constructor(
     ctx: Context,
@@ -45,12 +48,23 @@ class ComputeServiceImpl extends Service implements ComputeService {
   ) {
     super(ctx, 'compute')
     this.saved = options.saved || null
+    // 对账和清理总是问当前的客户端；工作区在已经换掉的旧地址上的，由客户端自己认出来不动。
+    this.resources = new ResourceRegistry({
+      probe: {
+        services: () => this.client.probe().services(),
+        stopService: (name) => this.client.stopService(name),
+        workspaces: () => this.client.probe().workspaces(),
+        deleteWorkspace: (id, data) => this.client.probe().deleteWorkspace(id, data),
+      },
+      info: (message) => ctx.logger('compute').info(message),
+      warn: (message, error) => ctx.logger('compute').warn(message, error),
+    })
     this.client = this.build()
   }
 
   /** 按优先级建客户端。 */
   private build(): ComputeClient {
-    return new ComputeClient({ url: this.saved || this.options.configured || DEFAULT_COMPUTE_URL })
+    return new ComputeClient({ url: this.saved || this.options.configured || DEFAULT_COMPUTE_URL, resources: this.resources })
   }
 
   status() {
@@ -126,5 +140,9 @@ export const plugin = {
     const timer = setInterval(() => void poll(), config.pollMs ?? 5000)
     timer.unref()
     ctx.effect(() => () => clearInterval(timer), 'compute.poll')
+
+    // 任务一结束，它名下还没放开的租约一并放开（正常情况下持有者已在 finally 里放开了）。
+    ctx.on('task/settled', (task) => void service.resources.releaseHeldBy(task.id))
+    ctx.effect(() => () => service.resources.dispose(), 'compute.resources')
   },
 }

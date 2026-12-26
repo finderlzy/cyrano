@@ -106,6 +106,11 @@ export class RvcManager {
       signal: input.signal,
     })
     await mkdir(input.outputDir, { recursive: true })
+    // 训练要独占整张显卡：GSV 推理服务还占着就由租约模块让它停，RVC 不需要知道 GSV 的存在。
+    return compute.resources.using({ kind: 'gpu' }, { label: 'RVC 训练', gpu: 'exclusive', signal: input.signal }, () => this.trainOnGpu(compute, input))
+  }
+
+  private trainOnGpu(compute: ComputeService, input: RvcTrainingInput): Promise<RvcTrainingOutput> {
     return compute.withWorkspace(async (workspace) => {
       await workspace.upload('train.py', trainScript)
       const entries: string[] = []
@@ -165,6 +170,13 @@ export class RvcManager {
       onProgress: (fraction) => input.onProgress?.(fraction * 0.05),
       signal: input.signal,
     })
+    // 变声和推理服务共用显卡；训练独占着时直接报 409，不排队。
+    return compute.resources.using({ kind: 'gpu' }, { label: 'RVC 变声', gpu: 'shared', signal: input.signal }, () =>
+      this.convertOnGpu(compute, input),
+    )
+  }
+
+  private convertOnGpu(compute: ComputeService, input: RvcConversionInput): Promise<RvcConversionResult> {
     return compute.withWorkspace(async (workspace) => {
       await workspace.upload('input.audio', input.audio)
       const inputPitchMedian = await this.measurePitch(workspace, input)

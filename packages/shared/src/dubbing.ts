@@ -394,6 +394,8 @@ export interface VoiceSynthesisContext {
   tmpDir: string
   /** 一批里的全部句子，按开始时间排好。 */
   lines: VoiceSynthesisLine[]
+  /** 用户点名要重新生成（已经就绪的也重做）：来源不能拿旧结果充数。 */
+  force: boolean
   signal: AbortSignal
   /** 按句数报进度，0 到 1。 */
   progress(fraction: number): void

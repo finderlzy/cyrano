@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { markOverlaps, resolveLineState, staleLabel, type LineStateInput } from '../../src/state'
+import {
+  linesToSynthesize,
+  markOverlaps,
+  resolveLineState,
+  staleLabel,
+  synthesizingLines,
+  type LineStateInput,
+} from '../../src/state'
 
 const base: LineStateInput = {
   voice: null,
@@ -129,5 +136,44 @@ describe('重叠判断', () => {
     ])
     expect(result.get(1)).toBe(true)
     expect(result.get(2)).toBe(false)
+  })
+})
+
+describe('合成中的句子由任务推出', () => {
+  const sorted = (set: Set<number>) => [...set].sort((a, b) => a - b)
+
+  it('排队中：参数里没做完的都算合成中（含通用重试后重新排队、上次失败的句子）', () => {
+    expect(sorted(synthesizingLines({ status: 'queued', lineIds: [1, 2, 3], notes: {} }))).toEqual([1, 2, 3])
+    // 重试后排队：做完的 1 不算，上次失败的 3 要重做，也算。
+    expect(sorted(synthesizingLines({ status: 'queued', lineIds: [1, 2, 3], notes: { done: [1], failed: [3] } }))).toEqual([2, 3])
+  })
+
+  it('运行中：做完的和这次失败的都不算', () => {
+    expect(sorted(synthesizingLines({ status: 'running', lineIds: [1, 2, 3, 4], notes: { done: [1], failed: [3] } }))).toEqual([2, 4])
+  })
+
+  it('任务结束了（成功、失败、取消）：一句都不算', () => {
+    for (const status of ['succeeded', 'failed', 'cancelled'] as const) {
+      expect(synthesizingLines({ status, lineIds: [1, 2], notes: {} }).size).toBe(0)
+    }
+  })
+
+  it('这次要做的：参数去掉已做完的；不强制时再去掉已就绪的', () => {
+    const ready = new Set([2, 3])
+    expect(linesToSynthesize({ lineIds: [1, 2, 3, 4] }, [], ready)).toEqual([1, 4])
+    expect(linesToSynthesize({ lineIds: [1, 2, 3, 4], force: false }, [4], ready)).toEqual([1])
+  })
+
+  it('强制重新生成：已就绪的照样做；重试时只补这个任务里还没做完的，不会因为已就绪被跳过', () => {
+    const ready = new Set([1, 2, 3])
+    expect(linesToSynthesize({ lineIds: [1, 2, 3], force: true }, [], ready)).toEqual([1, 2, 3])
+    // 第一次做完了 1 就失败；重试时 2、3 原本就是就绪的，但这次还没重做过，要做。
+    expect(linesToSynthesize({ lineIds: [1, 2, 3], force: true }, [1], ready)).toEqual([2, 3])
+  })
+
+  it('句子状态：有任务还要做它就是合成中，优先于就绪和过期', () => {
+    expect(resolveLineState({ ...base, taskActive: true }).state).toBe('synthesizing')
+    expect(resolveLineState({ ...base, text: '改了', taskActive: true }).state).toBe('synthesizing')
+    expect(resolveLineState({ ...base, voice: 'silent', taskActive: true }).state).toBe('silent')
   })
 })

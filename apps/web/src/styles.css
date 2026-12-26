@@ -2255,7 +2255,7 @@ textarea.input {
   border: 0;
   background: none;
   color: var(--accent);
-  font-size: 12px;
+  font-size: 13px;
   text-decoration: underline;
 }
 
@@ -2457,39 +2457,185 @@ textarea.input {
   color: var(--danger);
 }
 
-/* 清洗流水线各步 */
-.clean-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
+/* 清洗流水线各步：一排四块，靠留白和箭头分组，不画边框、不铺底色 */
+.clean-steps {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 4px 0;
 }
 
 .clean-card {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px 12px;
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 4px 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 6px;
 }
 
-.clean-card-done {
-  border-color: var(--green-200);
-  background: var(--green-50);
-}
-
-.clean-card-failed {
-  border-color: var(--red-200);
-  background: var(--red-50);
-}
-
-.clean-card-running {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.clean-card-head {
+  gap: 6px;
 }
 
 .clean-card-name {
+  font-size: 14px;
+  color: var(--heading);
+}
+
+.clean-card-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.clean-card-failed .clean-card-name,
+.clean-card-failed .clean-card-status {
+  color: var(--danger);
+}
+
+.clean-card-running .clean-card-status {
+  color: var(--accent);
+}
+
+.clean-card-done .clean-card-status,
+.clean-card-declared .clean-card-status {
+  color: var(--ok);
+}
+
+.clean-card-skipped .clean-card-status {
+  color: var(--muted);
+}
+
+.clean-step-button {
+  padding: 4px 12px;
   font-size: 13px;
+}
+
+.clean-arrow {
+  align-self: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0 2px;
+}
+
+.clean-links {
+  gap: 16px;
+}
+
+.slice-reminder-options .button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
+/* 清洗页的任务进度就地显示，不再套一层下划线或边框 */
+.clean-block .task {
+  border-bottom: none;
+  padding: 6px 0 0;
+}
+
+.clean-error {
+  color: var(--danger);
+}
+
+/* 素材行上的小标记：出错标红，没清洗标浅色；悬停或聚焦显示原因 */
+.mark-tag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mark-error {
+  background: var(--red-100);
+  color: var(--danger);
+}
+
+.mark-muted {
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.mark-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.mark-tip {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 5;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  white-space: normal;
+}
+
+.mark-tag:hover .mark-tip,
+.mark-tag:focus .mark-tip,
+.mark-tag:focus-within .mark-tip {
+  display: block;
+}
+
+/* 问号说明：悬停或聚焦时显示浮层，手机点一下也能看到 */
+.help-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  outline: none;
+}
+
+.help-tip-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+
+.help-tip-bubble {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 6;
+  width: max-content;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.help-tip:hover .help-tip-bubble,
+.help-tip:focus .help-tip-bubble,
+.help-tip:focus-within .help-tip-bubble {
+  display: block;
 }
 
 /* 导入确认里列出的文件：文件多时表在框内滚动，表头不动 */

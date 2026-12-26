@@ -15,7 +15,18 @@ const filterQuery: Record<Filter, string> = {
 }
 const PAGE_SIZE = 20
 
-export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: boolean; onChange(): void }) {
+export function Slices({
+  dataset,
+  busy,
+  onChange,
+  primary = true,
+}: {
+  dataset: Dataset
+  busy: boolean
+  onChange(): void
+  /** 这一步里没有别的主按钮时，“确认校对完成”才是主按钮。 */
+  primary?: boolean
+}) {
   const [page, setPage] = useState(1)
   const [filter, setFilter] = useState<Filter>('all')
   const [data, setData] = useState<Paginated<Slice> | null>(null)
@@ -141,10 +152,10 @@ export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: bo
           </select>
           {editable && checked.length ? (
             <>
-              <button type="button" className="button" data-testid="slices-exclude-selected" onClick={() => void batch(true)}>
+              <button type="button" className="button button-quiet" data-testid="slices-exclude-selected" onClick={() => void batch(true)}>
                 剔除选中
               </button>
-              <button type="button" className="button" data-testid="slices-restore-selected" onClick={() => void batch(false)}>
+              <button type="button" className="button button-quiet" data-testid="slices-restore-selected" onClick={() => void batch(false)}>
                 恢复选中
               </button>
             </>
@@ -152,7 +163,7 @@ export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: bo
           {dataset.unreviewedCount > 0 ? (
             <button
               type="button"
-              className="button button-primary"
+              className={primary ? 'button button-primary' : 'button'}
               data-testid="review-complete"
               disabled={busy || acting || recognizing}
               onClick={() => void reviewComplete()}
@@ -162,7 +173,6 @@ export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: bo
           ) : null}
         </div>
       </div>
-      <p className="muted small">逐段试听，改文本或剔除；全部看完后点“确认校对完成”。</p>
       {error ? (
         <div className="notice notice-error" data-testid="slices-error">
           {error}
@@ -186,7 +196,7 @@ export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: bo
               {dataset.reRecognizeSliceCount > 0 ? (
                 <button
                   type="button"
-                  className="button"
+                  className="button button-quiet"
                   data-testid="slices-re-recognize"
                   disabled={!editable || acting || recognizing}
                   onClick={() => void recognize()}
@@ -196,7 +206,7 @@ export function Slices({ dataset, busy, onChange }: { dataset: Dataset; busy: bo
               ) : null}
               <button
                 type="button"
-                className="button"
+                className="button button-quiet"
                 data-testid="slices-exclude-flagged"
                 disabled={!editable || acting || recognizing}
                 onClick={() => void excludeFlagged()}

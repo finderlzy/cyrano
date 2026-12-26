@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { Context, Service } from 'cordis'
 import { computePlaceholders, type ComputeServiceRequest } from '@cyrano/shared'
 import { plugin as gsvPlugin } from '@cyrano/plugin-gsv'
-import { writeFakeModel } from '@cyrano/plugin-gsv/testing'
+import { fakeResources, writeFakeModel } from '@cyrano/plugin-gsv/testing'
 import { pluginAsset } from '@cyrano/server-util'
 import { manifest } from '../../src/manifest'
 import { buildExtension, plugin } from '../../src/server'
@@ -23,6 +23,7 @@ function fakeCompute() {
   const stub = {
     status: () => ({ gpu: false, services: {}, reachable: true, access: 'none', url: 'x', environments: {} }),
     available: () => true,
+    resources: fakeResources(),
     cache: async (file: string) => file,
     refresh: async () => stub.status(),
     waitGpuChecked: async () => stub.status(),

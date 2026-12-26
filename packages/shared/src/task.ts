@@ -23,6 +23,22 @@ export interface TaskStep {
   /** 按条数做的步骤（例如配音合成按句）：已完成几条、共几条；别的步骤为 null。 */
   completed: number | null
   total: number | null
+  /** 这一步这次开跑、结束的时间；还没开跑为 null。重试时没做完的步骤清空。 */
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+/** 剩余时间的估算范围，秒。估不准时整个为 null，界面不显示。 */
+export interface TaskRemaining {
+  low: number
+  high: number
+}
+
+/** GET /api/tasks/summary 的响应：按全部任务数，不分页。 */
+export interface TaskSummary {
+  running: number
+  queued: number
+  failed: number
 }
 
 /** 一个业务资源：类型加编号，例如 { type: 'training', id: 3 }。 */
@@ -41,6 +57,13 @@ export interface Task {
   position: number | null
   steps: TaskStep[]
   error: ErrorBody | null
+  /**
+   * 整个任务的完成比例，0 到 1：已完成步骤的权重加当前步的权重乘它的进度，除以总权重。
+   * 成功为 1。
+   */
+  progress: number
+  /** 剩余时间，只在运行中且估得准时给，见 TaskQueue 的估算。 */
+  remaining: TaskRemaining | null
   /** 所属业务资源。 */
   target: TaskResource
   /** 归属：任务属于哪个角色（type 为 character）或配音工程（type 为 dubbing），供界面跳回去；说不清归属的为 null。 */
@@ -71,6 +94,10 @@ export interface TaskStepContext<P = unknown> {
   count(completed: number, total: number): void
   /** 写一行任务日志。 */
   log(line: string): void
+  /** 记一条随任务存库的信息，同名覆盖；重试时保留。值要能存成 JSON。 */
+  note(key: string, value: unknown): void
+  /** 任务记下的全部信息（副本）。 */
+  notes(): Record<string, unknown>
 }
 
 /**
@@ -83,12 +110,30 @@ export interface TaskTypeDefinition<P = unknown> {
   run(context: TaskStepContext<P>): Promise<void>
 }
 
+/** 发起任务时的一步。 */
+export interface TaskStepInput {
+  id: string
+  name: string
+  /**
+   * 相对耗时，用来算总进度和往后推剩余时间；默认 1，几秒就完的步骤写 0。
+   * 没写的步骤算总进度时按 1，但剩余时间不会往它身上推。
+   */
+  weight?: number
+}
+
+/** 任务连同参数和记下的信息，给发起任务的插件自己查进展用。 */
+export interface TaskInspection<P = unknown> {
+  task: Task
+  payload: P
+  notes: Record<string, unknown>
+}
+
 export interface EnqueueTaskInput<P = unknown> {
   type: string
   /** 所属业务资源。 */
   target: TaskResource
   /** 步骤编号和名称，按执行顺序排列，至少一步。步骤由发起方按具体情况决定（例如清洗跳过哪几步）。 */
-  steps: Array<{ id: string; name: string }>
+  steps: Array<TaskStepInput>
   /** 交给 run 的参数，要能存成 JSON。 */
   payload?: P
   /**
@@ -106,6 +151,8 @@ export interface TaskService {
   /** 发起任务，立即返回排队中的任务。 */
   enqueue<P>(input: EnqueueTaskInput<P>): Task
   get(id: number): Task | undefined
+  /** 任务连同参数和记下的信息；没有这个任务为 undefined。 */
+  inspect<P = unknown>(id: number): TaskInspection<P> | undefined
   /** 取消排队中或运行中的任务。 */
   cancel(id: number): Task
   /** 重试失败或已取消的任务：排到队尾，已完成的步骤保留。规则同 POST /api/tasks/{id}/retry。 */
@@ -115,6 +162,10 @@ export interface TaskService {
    * 任务不是失败或已取消抛 409（task_not_retryable）；没有这一步、这一步已完成、或去掉后一步都不剩，抛普通错误。
    */
   dropStep(id: number, step: string): Task
+  /** 所属资源是它的任务里最近发起的一个（不论状态）；没有为 undefined。 */
+  latestOf(resource: TaskResource): Task | undefined
+  /** 任务日志的全部行（每行带时间前缀）。任务不存在抛 404。 */
+  log(id: number): string[]
   /** 正在使用这个资源（作为所属资源或用到的资源）、且排队中或运行中的任务。 */
   usersOf(resource: TaskResource): Task[]
 }

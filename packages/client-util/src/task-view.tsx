@@ -2,7 +2,7 @@
 // 各页面拿到 taskId 后用 useTask 读任务，用 TaskProgress 显示；
 // 进度条、出错、取消、重试、日志的界面由任务插件的客户端部分放进来，任务插件关掉，这些界面随之消失。
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
-import type { Paginated, Task } from '@cyrano/shared'
+import type { Paginated, Task, TaskSummary } from '@cyrano/shared'
 import { apiGet, apiRequest } from './index'
 import { TaskStore, readIdParam } from './tasks'
 
@@ -11,6 +11,11 @@ export const taskStore = new TaskStore({
   fetchTask: (id) => apiGet<Task>(`/api/tasks/${id}`),
   fetchList: (query) => apiGet<Paginated<Task>>(`/api/tasks${query ? `?${query}` : ''}`),
 })
+
+/** 运行中、排队中、出错的任务各有几个，按全部任务数。 */
+export function fetchTaskSummary(): Promise<TaskSummary> {
+  return apiGet<TaskSummary>('/api/tasks/summary')
+}
 
 /** 取消任务，并用返回的任务换掉本地那份。 */
 export async function cancelTask(id: number): Promise<Task> {

@@ -44,6 +44,9 @@ class TaskServiceImpl extends Service implements TaskService {
   get(id: number) {
     return this.queue.get(id)
   }
+  inspect<P = unknown>(id: number) {
+    return this.queue.inspect<P>(id)
+  }
   cancel(id: number) {
     return this.queue.cancel(id)
   }
@@ -52,6 +55,12 @@ class TaskServiceImpl extends Service implements TaskService {
   }
   dropStep(id: number, step: string) {
     return this.queue.dropStep(id, step)
+  }
+  latestOf(resource: TaskResource) {
+    return this.queue.latestOf(resource)
+  }
+  log(id: number) {
+    return this.queue.log(id)
   }
   usersOf(resource: TaskResource) {
     return this.queue.usersOf(resource)
@@ -65,6 +74,12 @@ const schemaSteps: SchemaStep[] = [
     if (!editor.tableExists('task_tasks')) return
     if (!editor.hasColumn('task_tasks', 'belongs_type')) editor.exec('ALTER TABLE task_tasks ADD COLUMN belongs_type TEXT')
     if (!editor.hasColumn('task_tasks', 'belongs_id')) editor.exec('ALTER TABLE task_tasks ADD COLUMN belongs_id INTEGER')
+  },
+  // 二：任务记下的信息（例如配音任务做完了哪几句），JSON 对象。
+  (editor) => {
+    if (editor.tableExists('task_tasks') && !editor.hasColumn('task_tasks', 'notes')) {
+      editor.exec("ALTER TABLE task_tasks ADD COLUMN notes TEXT NOT NULL DEFAULT '{}'")
+    }
   },
 ]
 

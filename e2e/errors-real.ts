@@ -122,7 +122,9 @@ async function inspectError(page: Page, taskId: number, label: string, rawInLog:
   const log = ((await page.getByTestId(`task-log-${taskId}`).textContent()) ?? '').trim()
   console.log(`    ${label}日志结尾：${log.split('\n').slice(-3).join(' ⏎ ').slice(0, 400)}`)
   check(rawInLog.test(log), `${label}“看日志”能打开，里面有原文：${rawInLog}`)
-  check((await page.getByTestId(`task-retry-${taskId}`).count()) === 1, `${label}给了“重试”`)
+  const retryCount =
+    (await page.getByTestId(`task-retry-${taskId}`).count()) + (await page.locator('[data-action="retry"]').count())
+  check(retryCount >= 1, `${label}给了“重试”`)
   return { what, next, log }
 }
 
@@ -179,7 +181,7 @@ try {
     console.log(`    上传：${upload.status} ${upload.status === 201 ? '' : JSON.stringify(upload.body.error ?? upload.body)}`)
     check(upload.status === 201, '静音的素材能传上去（它是合法的音频，上传时挡不住）')
     await openCharacter(character.id)
-    await page.getByTestId('preprocess-start').click()
+    await page.getByTestId('step-action-separate').click()
     await page.getByTestId('step-clean').and(page.locator('[data-state="error"]')).waitFor({ timeout: 600_000 })
     const { taskId } = (await call('GET', `/api/datasets/${dataset.id}`)).body
     const task = (await call('GET', `/api/tasks/${taskId}`)).body as Task

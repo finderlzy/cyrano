@@ -107,3 +107,4 @@ export function forwardScriptLine(line: string, target: { progress(fraction: num
   if (match) target.progress(Math.min(1, Number(match[1])))
   else target.log(line)
 }
+export { currentTask, runInTask, type TaskScope } from './task-scope'

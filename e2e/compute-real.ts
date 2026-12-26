@@ -196,7 +196,7 @@ try {
 
   console.log('三、页面上发起清洗：宿主转 WAV，四个步骤在计算容器的清洗环境里跑')
   await openStep('clean')
-  await page.getByTestId('preprocess-start').click()
+  await page.getByTestId('step-action-separate').click()
   const { taskId: preprocessTaskId } = await latestDataset()
   const cleaned = await waitTask(preprocessTaskId)
   check(cleaned.status === 'succeeded', `清洗成功：${cleaned.steps.map((step) => step.name).join(' → ')}`)

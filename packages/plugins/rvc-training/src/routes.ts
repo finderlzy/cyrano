@@ -87,7 +87,8 @@ export function registerRoutes(ctx: Context, store: RvcTrainingStore): void {
         ],
         steps: [
           { id: 'train', name: '训练 RVC 模型' },
-          { id: 'register', name: '登记模型' },
+          // 登记只是几秒的事，权重 0：训练那一步就能估出整个任务的剩余时间。
+          { id: 'register', name: '登记模型', weight: 0 },
         ],
         payload: { trainingId: training.id },
       }).id

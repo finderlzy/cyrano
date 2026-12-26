@@ -1,5 +1,6 @@
 // 环境插件的后端：把计算容器和各环境的检测结果包成服务和接口，并登记全局门禁。
 // 整体就绪只看计算容器是否连通；具体计算由计算端检查对应环境是否可用。
+// “现在全部下载”是一个任务（models-download），和训练一样进队列、存数据库，重启后照样查得到。
 import { Service, type Context } from 'cordis'
 import {
   ErrorCodes,
@@ -11,6 +12,8 @@ import {
   type GateRequest,
   type ModelDownloadState,
   type ModelsOverview,
+  type Task,
+  type TaskService,
 } from '@cyrano/shared'
 import { AppError, json, readJsonObject } from '@cyrano/server-util'
 import { EnvironmentChecker } from './checker'
@@ -83,6 +86,36 @@ class EnvironmentServiceImpl extends Service implements EnvironmentService {
   }
 }
 
+/** 全部下载的任务类型和参数：发起时缺的那些模型。 */
+export const modelsDownloadType = 'models-download'
+export interface ModelsDownloadPayload {
+  refs: string[]
+}
+/** 下载任务挂在这个资源名下，用来找最近一个下载任务。 */
+const downloadTarget = { type: 'environment', id: 1 }
+
+/** 设置页显示的下载情况，由最近一个下载任务推出：排队和运行算 running，成功算 done，失败和取消算 failed。 */
+export function downloadState(task: Task | undefined, lines: string[]): ModelDownloadState {
+  if (!task) return { status: 'idle', progress: 0, lines: [], error: null }
+  const step = task.steps[0]
+  const tail = lines.slice(-30)
+  if (task.status === 'queued' || task.status === 'running') {
+    return { status: 'running', progress: step?.progress ?? 0, lines: tail, error: null, taskId: task.id }
+  }
+  if (task.status === 'succeeded') return { status: 'done', progress: 1, lines: tail, error: null, taskId: task.id }
+  const error = task.status === 'cancelled' ? '下载已取消' : (task.error?.message ?? '下载失败')
+  return { status: 'failed', progress: step?.progress ?? 0, lines: tail, error, taskId: task.id }
+}
+
+// 任务日志最后 30 行，去掉每行的时间前缀；读不到就当没有。
+function logTail(task: TaskService, id: number): string[] {
+  try {
+    return task.log(id).slice(-30).map((line) => line.replace(/^\[[^\]]*\] /, ''))
+  } catch {
+    return []
+  }
+}
+
 // 环境没就绪时，除了环境接口、插件接口和只读的查询接口，其余请求都不放行。
 function isExempt(request: GateRequest): boolean {
   if (['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) return true
@@ -117,34 +150,51 @@ export const plugin = {
       json(res, 200, withCompute(ctx, await checker.ensureChecked()))
     })
 
-    // 模型按需下载：这里列出各模型有没有下好，也能一次全下。下载在后台做，页面轮询进度。
-    let download: ModelDownloadState = { status: 'idle', progress: 0, lines: [], error: null }
+    // 模型按需下载：这里列出各模型有没有下好，也能一次全下。下载是一个任务，页面轮询进度。
+    // 任务队列是可选的：在时登记任务类型，随它或本插件关闭撤销。
+    ctx.inject(['task'], (inner) => {
+      inner.task.define<ModelsDownloadPayload>({
+        type: modelsDownloadType,
+        async run({ payload, signal, progress, log }) {
+          const compute = inner.get('compute')
+          if (!compute) throw AppError.conflict('计算端插件没有开着', ErrorCodes.environmentNotReady)
+          if (!payload.refs.length) {
+            log('模型都已下好')
+            return
+          }
+          await compute.ensureModels(payload.refs, { onLine: log, onProgress: progress, signal })
+        },
+      })
+    })
+
     const overview = async (): Promise<ModelsOverview> => {
       const compute = ctx.get('compute')
       const models = compute ? await compute.models().catch(() => []) : []
-      return { models, download }
+      const task = ctx.get('task')
+      const latest = task?.latestOf(downloadTarget)
+      const lines = latest && task ? logTail(task, latest.id) : []
+      return { models, download: downloadState(latest, lines) }
     }
     ctx.server.get('/api/environment/models', async (_req, res) => {
       json(res, 200, await overview())
     })
+    // 同时只有一个进行中的下载任务，再点返回那一个。
     ctx.server.post('/api/environment/models/download', async (_req, res) => {
       const compute = ctx.get('compute')
       if (!compute) throw AppError.conflict('计算端插件没有开着', ErrorCodes.environmentNotReady)
-      if (download.status !== 'running') {
-        const refs = (await compute.models()).map((model) => model.ref)
-        download = { status: 'running', progress: 0, lines: [], error: null }
-        const state = download
-        const keep = (line: string) => void (state.lines = [...state.lines, line].slice(-30))
-        void compute.ensureModels(refs, { onLine: keep, onProgress: (fraction) => void (state.progress = fraction) }).then(
-          () => {
-            state.status = 'done'
-            state.progress = 1
-          },
-          (error: unknown) => {
-            state.status = 'failed'
-            state.error = error instanceof Error ? error.message : String(error)
-          },
-        )
+      const task = ctx.get('task')
+      if (!task) throw AppError.conflict('任务队列插件没有开着', ErrorCodes.environmentNotReady)
+      if (!task.usersOf(downloadTarget).length) {
+        const missing = (await compute.models())
+          .filter((model) => model.files.some((file) => !file.present))
+          .map((model) => model.ref)
+        // 问计算端的这段时间里可能已经有人发起了，再看一次。
+        if (!task.usersOf(downloadTarget).length) task.enqueue<ModelsDownloadPayload>({
+          type: modelsDownloadType,
+          target: downloadTarget,
+          steps: [{ id: 'download', name: '下载模型', weight: 1 }],
+          payload: { refs: missing },
+        })
       }
       json(res, 202, await overview())
     })
@@ -174,6 +224,13 @@ export const plugin = {
       const body = await readJsonObject(req)
       if (typeof body.address !== 'string') throw AppError.badRequest('address 必须是字符串')
       json(res, 200, addressInfo(await compute.setAddress(body.address)))
+    })
+
+    // 现在谁占着显卡、常驻服务和计算端工作区，只读，供排查。
+    ctx.server.get('/api/environment/leases', async (_req, res) => {
+      const compute = ctx.get('compute')
+      if (!compute) throw AppError.conflict('计算端插件没有开着', ErrorCodes.environmentNotReady)
+      json(res, 200, compute.resources.list())
     })
 
     ctx.server.post('/api/environment/check', async (_req, res) => {

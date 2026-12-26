@@ -11,6 +11,7 @@ const dataset = (patch: Partial<Dataset> = {}): Dataset => ({
   version: '1.0.0',
   updatedAt: '',
   taskId: null,
+  presliced: false,
   materialCount: 1,
   pendingMaterialCount: 0,
   sliceCount: 4,

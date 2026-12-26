@@ -158,6 +158,49 @@ describe('模型', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
   })
+
+  it('全部下载是一个任务（models-download）：进队列、存库，重启后照样查得到最近一次的结果', async () => {
+    await start()
+    const started = await call('POST', '/api/environment/models/download')
+    expect(started.status).toBe(202)
+    const taskId = started.body.download.taskId as number
+    expect(taskId).toBeGreaterThan(0)
+    const deadline = Date.now() + 5000
+    for (;;) {
+      const task = (await call('GET', `/api/tasks/${taskId}`)).body
+      if (task.status === 'succeeded') break
+      if (task.status === 'failed' || Date.now() > deadline) throw new Error(`下载任务没完成：${JSON.stringify(task)}`)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    const listed = (await call('GET', '/api/tasks?type=models-download')).body
+    expect(listed.items.map((task: { id: number }) => task.id)).toEqual([taskId])
+    expect(listed.items[0]).toMatchObject({ target: { type: 'environment', id: 1 }, steps: [{ id: 'download', status: 'done' }] })
+    const state = (await call('GET', '/api/environment/models')).body.download
+    expect(state).toMatchObject({ status: 'done', progress: 1, error: null, taskId })
+    // 日志取任务日志，不带时间前缀。
+    expect(state.lines.some((line: string) => line.startsWith('['))).toBe(false)
+
+    // 宿主重启：最近一次下载的结果从任务记录里读回来。
+    await host.close()
+    host = await createHost({
+      rootDir: root,
+      dataDir: join(root, 'data'),
+      port: 0,
+      webDist: null,
+      quiet: true,
+      definitions: createBuiltinPlugins({ ...compute!.builtins, enableDemo: true }),
+    })
+    expect((await call('GET', '/api/environment/models')).body.download).toMatchObject({ status: 'done', taskId })
+  })
+})
+
+describe('GET /api/environment/leases', () => {
+  it('列出现在谁占着显卡、常驻服务和工作区；没人占着就是空的', async () => {
+    await start()
+    const { status, body } = await call('GET', '/api/environment/leases')
+    expect(status).toBe(200)
+    expect(body).toEqual([])
+  })
 })
 
 describe('装环境的接口已删除', () => {

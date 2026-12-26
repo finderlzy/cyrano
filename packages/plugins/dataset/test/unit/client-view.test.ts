@@ -10,7 +10,9 @@ import {
   formatDuration,
   importFileType,
   materialReport,
+  reminderOrder,
   resumeStep,
+  stepActions,
   stepCardStates,
 } from '../../src/client/view'
 
@@ -22,6 +24,7 @@ const dataset = (patch: Partial<Dataset> = {}): Dataset => ({
   version: '1.0.0',
   updatedAt: '2026-01-01T00:00:00Z',
   taskId: null,
+  presliced: false,
   materialCount: 0,
   pendingMaterialCount: 0,
   sliceCount: 0,
@@ -39,8 +42,10 @@ const task = (status: Task['status'], steps: Array<[string, Task['steps'][number
   type: 'preprocess',
   status,
   position: null,
-  steps: steps.map(([id, state]) => ({ id, name: id, status: state, progress: null, completed: null, total: null })),
+  steps: steps.map(([id, state]) => ({ id, name: id, status: state, progress: null, completed: null, total: null, startedAt: null, finishedAt: null })),
   error: message ? { code: 'task_failed', message, details: {} } : null,
+  progress: 0,
+  remaining: null,
   target: { type: 'dataset', id: 1 },
   belongsTo: { type: 'character', id: 1 },
   createdAt: '',
@@ -48,12 +53,13 @@ const task = (status: Task['status'], steps: Array<[string, Task['steps'][number
   finishedAt: null,
 })
 
+const stepTitles: Record<string, string> = { separate: '去背景音', dereverb: '去混响', slice: '切片', asr: '语音识别' }
 const pipeline: PreprocessStep[] = ['separate', 'dereverb', 'slice', 'asr'].map((id, order) => ({
   id,
-  title: id,
+  title: stepTitles[id]!,
   description: '',
   order,
-  skippable: id === 'dereverb',
+  skippable: id !== 'asr',
   plugin: id,
 }))
 
@@ -184,6 +190,11 @@ describe('stepCardStates：去背景音、去混响、切片、识别各步的�
       'asr:pending',
     ])
   })
+
+  it('声明素材已切好：切片显示为完成但标自带', () => {
+    const d = dataset({ presliced: true, materialCount: 1, pendingMaterialCount: 1 })
+    expect(states(pipeline, d)).toEqual(['separate:pending', 'dereverb:pending', 'slice:declared', 'asr:pending'])
+  })
 })
 
 describe('cleanStatusPart：角色列表里的小状态', () => {
@@ -213,9 +224,9 @@ describe('resumeStep：出错后从哪一步继续', () => {
 describe('canSkipStep：只有可跳过的步骤才给“跳过这一步”，任务里最后一步不行', () => {
   const failed = task('failed', [['separate', 'done'], ['dereverb', 'failed'], ['slice', 'pending'], ['asr', 'pending']])
 
-  it('去混响可以，去背景音、切片、识别不行', () => {
-    expect(canSkipStep(failed, pipeline, 'dereverb')).toBe(true)
-    for (const id of ['separate', 'slice', 'asr']) expect(canSkipStep(failed, pipeline, id)).toBe(false)
+  it('去背景音、去混响、切片都可以，识别不行', () => {
+    for (const id of ['separate', 'dereverb', 'slice']) expect(canSkipStep(failed, pipeline, id)).toBe(true)
+    expect(canSkipStep(failed, pipeline, 'asr')).toBe(false)
   })
 
   it('可跳过的步骤正好是任务里最后一步：不行', () => {
@@ -247,5 +258,91 @@ describe('canUseDirectly：清洗步骤里“不清洗，直接用这些素材�
     expect(canUseDirectly(dataset())).toBe(false)
     expect(canUseDirectly(dataset({ materialCount: 2, pendingMaterialCount: 0 }))).toBe(false)
     expect(canUseDirectly(dataset({ materialCount: 2, pendingMaterialCount: 2, status: 'preprocessing' }))).toBe(false)
+  })
+})
+
+describe('stepActions：每个步骤块上的那一个按钮', () => {
+  const view = (d: Dataset, t?: Task) => stepActions(pipeline, d, t)
+  const actionOf = (d: Dataset, t: Task | undefined, id: string) => view(d, t).find((block) => block.id === id)!.action
+
+  it('有素材等着清洗：每块都给“做这一步”，从这一步一直做到识别，前面步骤填进 skip；第一个该做的块是主按钮', () => {
+    const d = dataset({ materialCount: 1, pendingMaterialCount: 1 })
+    const blocks = view(d)
+    expect(blocks.map((block) => [block.id, block.state, block.action?.kind, block.action?.label, block.action?.primary, block.action?.skip])).toEqual([
+      ['separate', 'pending', 'run', '做这一步', true, []],
+      ['dereverb', 'pending', 'run', '做这一步', false, ['separate']],
+      ['slice', 'pending', 'run', '做这一步', false, ['separate', 'dereverb']],
+      ['asr', 'pending', 'run', '做这一步', false, ['separate', 'dereverb', 'slice']],
+    ])
+  })
+
+  it('清洗在跑：所有块都没有按钮', () => {
+    const t = task('running', [['separate', 'done'], ['dereverb', 'running'], ['slice', 'pending'], ['asr', 'pending']])
+    const d = dataset({ materialCount: 1, pendingMaterialCount: 1, status: 'preprocessing', taskId: 7 })
+    for (const block of view(d, t)) expect(block.action).toBeNull()
+  })
+
+  it('去混响失败：失败块给主按钮“重试这一步”，下一个块给“跳过去混响”', () => {
+    const t = task('failed', [['separate', 'done'], ['dereverb', 'failed'], ['slice', 'pending'], ['asr', 'pending']])
+    const d = dataset({ materialCount: 1, pendingMaterialCount: 1, taskId: 7 })
+    expect(actionOf(d, t, 'separate')).toBeNull()
+    expect(actionOf(d, t, 'dereverb')).toMatchObject({ kind: 'retry', label: '重试这一步', primary: true })
+    expect(actionOf(d, t, 'slice')).toMatchObject({ kind: 'skip', label: '跳过去混响', primary: false, step: 'dereverb' })
+    expect(actionOf(d, t, 'asr')).toBeNull()
+  })
+
+  it('切片现在也能跳过：切片失败时，识别块给“跳过切片”', () => {
+    const t = task('failed', [['separate', 'done'], ['dereverb', 'done'], ['slice', 'failed'], ['asr', 'pending']])
+    const d = dataset({ materialCount: 1, pendingMaterialCount: 1, taskId: 7 })
+    expect(actionOf(d, t, 'slice')).toMatchObject({ kind: 'retry', label: '重试这一步', primary: true })
+    expect(actionOf(d, t, 'asr')).toMatchObject({ kind: 'skip', label: '跳过切片', step: 'slice' })
+  })
+
+  it('最后一步识别失败：不能跳过，只有主按钮“重试这一步”', () => {
+    const t = task('failed', [['separate', 'done'], ['dereverb', 'done'], ['slice', 'done'], ['asr', 'failed']])
+    const d = dataset({ materialCount: 1, pendingMaterialCount: 1, taskId: 7 })
+    expect(actionOf(d, t, 'asr')).toMatchObject({ kind: 'retry', label: '重试这一步', primary: true })
+    for (const id of ['separate', 'dereverb', 'slice']) expect(actionOf(d, t, id)).toBeNull()
+  })
+
+  it('取消后：没做完的第一步给“重试这一步”，它的下一个块可以跳过它', () => {
+    const t = task('cancelled', [['separate', 'done'], ['dereverb', 'pending'], ['slice', 'pending'], ['asr', 'pending']])
+    const d = dataset({ materialCount: 1, pendingMaterialCount: 1, taskId: 7 })
+    expect(actionOf(d, t, 'dereverb')).toMatchObject({ kind: 'retry', label: '重试这一步', primary: true })
+    expect(actionOf(d, t, 'slice')).toMatchObject({ kind: 'skip', label: '跳过去混响', step: 'dereverb' })
+  })
+
+  it('声明素材已切好：切片标自带，给“撤回”按钮；第一个该做的块仍是主按钮', () => {
+    const d = dataset({ presliced: true, materialCount: 1, pendingMaterialCount: 1 })
+    const blocks = view(d)
+    const slice = blocks.find((block) => block.id === 'slice')!
+    expect(slice.state).toBe('declared')
+    expect(slice.action).toMatchObject({ kind: 'undo', label: '撤回', primary: false })
+    const asr = blocks.find((block) => block.id === 'asr')!
+    expect(asr.action).toMatchObject({ kind: 'run', label: '做这一步', primary: false, skip: ['separate', 'dereverb', 'slice'] })
+    expect(blocks.find((block) => block.id === 'separate')!.action).toMatchObject({ kind: 'run', label: '做这一步', primary: true })
+  })
+
+  it('没有等着清洗的素材：不给“做这一步”；已声明的切片仍能撤回', () => {
+    const t = task('succeeded', pipeline.map((step) => [step.id, 'done'] as [string, 'done']))
+    const normal = view(dataset({ materialCount: 1, taskId: 7, sliceCount: 3, keptSliceCount: 3 }), t)
+    for (const block of normal) expect(block.action).toBeNull()
+    const declared = view(dataset({ presliced: true, materialCount: 1, taskId: 7, sliceCount: 3, keptSliceCount: 3 }), t)
+    expect(declared.find((block) => block.id === 'slice')!.action).toMatchObject({ kind: 'undo', label: '撤回' })
+    for (const block of declared.filter((item) => item.id !== 'slice')) expect(block.action).toBeNull()
+  })
+})
+
+describe('reminderOrder：语音识别前提醒的默认顺序', () => {
+  it('全部在 15 秒以内：“我的素材已经切好了”放第一', () => {
+    expect(reminderOrder([{ duration: 3 }, { duration: 15 }])).toEqual(['declared', 'direct', 'slice'])
+  })
+
+  it('有超过 15 秒的：“去切片”放第一', () => {
+    expect(reminderOrder([{ duration: 3 }, { duration: 15.1 }])).toEqual(['slice', 'declared', 'direct'])
+  })
+
+  it('没有素材时也按全部短音频排', () => {
+    expect(reminderOrder([])).toEqual(['declared', 'direct', 'slice'])
   })
 })

@@ -71,8 +71,6 @@ export interface TrainingRunner {
   useGpu(): boolean
   /** 不再接受新的计算、要停掉的时候中止。 */
   signal: AbortSignal
-  /** 训练要独占显存：先停掉推理服务。 */
-  beforeTraining(): Promise<void>
   /** GSV 环境不可用、插件已关闭时抛错。 */
   ensureAvailable(): Promise<void>
 }
@@ -161,7 +159,7 @@ export class GsvTrainer {
     }
   }
 
-  // 先备好这一步要的模型（缺的下载，进度进任务日志），再停推理服务、开工作目录。
+  // 先备好这一步要的模型（缺的下载，进度进任务日志），再独占显卡、开工作目录。
   private async withWorkspace<T>(models: string[], run: GsvTrainingRun, fn: (ws: ComputeWorkspace) => Promise<T>): Promise<T> {
     await this.runner.ensureAvailable()
     // 下载占这一步的前四分之一；特征提取正好四步，第一步做完时进度也落在四分之一上，不会跳回去。
@@ -170,8 +168,11 @@ export class GsvTrainer {
       onProgress: (fraction) => run.onProgress?.(fraction * 0.25),
       signal: this.combined(run),
     })
-    await this.runner.beforeTraining()
-    return this.runner.compute().withWorkspace(fn)
+    // 训练要独占整张显卡：推理服务还占着就由租约模块让它停。
+    const compute = this.runner.compute()
+    return compute.resources.using({ kind: 'gpu' }, { label: 'GSV 训练', gpu: 'exclusive', signal: this.combined(run) }, () =>
+      compute.withWorkspace(fn),
+    )
   }
 
   async extractFeatures(input: GsvFeatureInput): Promise<void> {

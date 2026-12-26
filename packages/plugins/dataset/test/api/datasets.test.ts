@@ -31,6 +31,7 @@ describe('每个角色始终一份数据集', () => {
       version: '1.0.0',
       updatedAt: expect.any(String),
       taskId: null,
+      presliced: false,
       materialCount: 0,
       pendingMaterialCount: 0,
       sliceCount: 0,
@@ -223,6 +224,7 @@ describe('删除数据集 DELETE /api/datasets/{id}', () => {
       version: '2.0.0',
       status: 'idle',
       taskId: null,
+      presliced: false,
       materialCount: 0,
       sliceCount: 0,
     })
@@ -266,6 +268,7 @@ describe('正被清洗或训练使用时不能改', () => {
         await h.upload(`/api/datasets/${dataset.id}/materials`, { file: tone(1) }, 'x.wav', 'PUT'),
         await h.send('DELETE', `/api/materials/${material.id}`),
         await h.send('DELETE', `/api/datasets/${dataset.id}`),
+        await h.send('PATCH', `/api/datasets/${dataset.id}`, { presliced: true }),
       ]
       for (const reply of attempts) {
         expect(reply.status).toBe(409)

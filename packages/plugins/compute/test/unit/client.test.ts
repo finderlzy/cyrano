@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startAgent, type Agent } from '@cyrano/compute-agent'
+import { runInTask, type TaskScope } from '@cyrano/server-util'
 import { ComputeClient } from '../../src/client'
 
 let root: string
@@ -249,6 +250,72 @@ describe('临时工作目录', () => {
       expect(await ws.list('m')).toEqual([{ path: 'm/model.pth', size: 1024 * 64 }])
     })
     expect(puts()).toBe(1)
+  })
+})
+
+// 假的“当前任务”：记下 note 写进去的东西。
+function fakeScope(signal = new AbortController().signal): TaskScope & { stored: Record<string, unknown> } {
+  const stored: Record<string, unknown> = {}
+  return {
+    id: 7,
+    signal,
+    stored,
+    note: (key, value) => {
+      stored[key] = structuredClone(value)
+    },
+    notes: () => structuredClone(stored),
+    log: () => undefined,
+  }
+}
+
+describe('工作区的租约', () => {
+  it('做事期间登记着工作区，运行编号记进租约和当前任务；做完放开，工作区删掉', async () => {
+    await client.refresh()
+    const scope = fakeScope()
+    let during: ReturnType<typeof client.resources.list> = []
+    let workspace = ''
+    await runInTask(scope, () =>
+      client.withWorkspace(async (ws) => {
+        await ws.write('job.js', 'console.log("ok")')
+        await ws.run({ environment: 'tool', script: { path: 'job.js' } })
+        during = client.resources.list()
+        workspace = (scope.stored.compute as { workspace: string }).workspace
+      }),
+    )
+    expect(during).toHaveLength(1)
+    expect(during[0]).toMatchObject({ resource: { kind: 'workspace', id: workspace }, gpu: null, holder: { task: 7 } })
+    const run = (during[0]!.data as { run: string }).run
+    expect(run).toBeTruthy()
+    expect(scope.stored.compute).toEqual({ url: agent.url, workspace, run })
+    expect(client.resources.list()).toEqual([])
+    expect(readdirSync(join(root, 'agent', 'work'))).toEqual([])
+  })
+
+  it('不在任务里也能用：持有者不属于任何任务，也不记进任务', async () => {
+    await client.refresh()
+    let holder: unknown
+    await client.withWorkspace(async () => {
+      holder = client.resources.list()[0]?.holder
+    })
+    expect(holder).toMatchObject({ task: null })
+  })
+
+  it('登记前任务就取消了：刚建的工作区当场删掉，不留给计算端去清', async () => {
+    await client.refresh()
+    const controller = new AbortController()
+    controller.abort()
+    let called = false
+    await expect(
+      runInTask(fakeScope(controller.signal), () =>
+        client.withWorkspace(async () => {
+          called = true
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'cancelled' })
+    expect(called).toBe(false)
+    expect(requests.filter((line) => line.startsWith('DELETE /workspaces/'))).toHaveLength(1)
+    expect(readdirSync(join(root, 'agent', 'work'))).toEqual([])
+    expect(client.resources.list()).toEqual([])
   })
 })
 

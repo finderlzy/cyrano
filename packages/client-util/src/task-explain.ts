@@ -5,7 +5,6 @@
 // 常见的原因（显存不够、磁盘满、计算端连不上、文件找不到、文件格式不对、素材是静音、素材太短）从错误信息和脚本输出里认出来；
 // 认不出的统一写“出了未知错误”，给“看日志”和“重试”。
 import type { Task } from '@cyrano/shared'
-import { taskOverallPercent } from './tasks'
 
 export interface ErrorExplanation {
   /** 发生了什么。 */
@@ -160,23 +159,13 @@ export function explainTaskError(task: Task): ErrorExplanation | null {
 
 // ---- 剩余时间 ----
 
-/** 进度不足这个比例，估出来的剩余时间不可信，不显示。 */
-const MIN_FRACTION = 0.05
-/** 刚开始这几秒，同样不显示。 */
-const MIN_ELAPSED_SECONDS = 3
-
 /**
- * 剩余秒数：按已用时间和完成比例线性估算。
- * 任务不在运行、没有开始时间、进度不足 5% 或刚开始时为 null。
+ * 剩余秒数：由后端估出范围（见任务队列的估算），这里取上限，宁可说多不说少。
+ * 后端估不准时不给，这里也为 null，界面不显示。
  */
-export function taskRemainingSeconds(task: Task, now: number): number | null {
-  if (task.status !== 'running' || !task.startedAt) return null
-  const percent = taskOverallPercent(task)
-  if (percent === null) return null
-  const fraction = percent / 100
-  const elapsed = (now - Date.parse(task.startedAt)) / 1000
-  if (fraction < MIN_FRACTION || elapsed < MIN_ELAPSED_SECONDS || fraction >= 1) return null
-  return Math.round((elapsed / fraction) * (1 - fraction))
+export function taskRemainingSeconds(task: Task): number | null {
+  if (task.status !== 'running' || !task.remaining) return null
+  return task.remaining.high
 }
 
 /** 剩余时间的说法：“约剩 15 秒”“约剩 4 分钟”“约剩 1 小时 30 分钟”。 */

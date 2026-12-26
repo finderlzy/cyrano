@@ -1,7 +1,7 @@
 // 台词状态和重叠的算法，与数据库和界面分开，方便单独测。
 // 能不能导出和能不能重新合成是两件事：已经生成且没变过的音频，即使声音来源插件关了或模型删了，也照样能导出；
 // 只是不能再合成，原因随台词返回，界面上提示。
-import type { DubbingLineState, DubbingStaleReason } from '@cyrano/shared'
+import { isTaskActive, type DubbingLineState, type DubbingStaleReason, type TaskStatus } from '@cyrano/shared'
 
 export interface LineStateInput {
   /** 这一句选的来源；null 跟随默认。 */
@@ -22,7 +22,7 @@ export interface LineStateInput {
   /** 这一句实际用的模型和参考音频。 */
   modelId: number | null
   referenceId: number | null
-  /** 所属任务还在排队或运行。 */
+  /** 有排队或运行中的合成任务还要做这一句，见 synthesizingLines。 */
   taskActive: boolean
   /** 现在不能重新合成的原因；能合成或静音为 null。 */
   synthesizeReason: string | null
@@ -113,4 +113,46 @@ export function markOverlaps(lines: OverlapInput[]): Map<number, boolean> {
 /** 这一句实际占到的结束时间。 */
 export function lineEnd(line: OverlapInput): number {
   return line.audioDuration !== null && line.audioDuration > 0 ? line.start + line.audioDuration : line.end
+}
+
+// ---- 哪些句子在合成中 ----
+// 不另存状态，由合成任务的参数和它记下的进展推出来：任务是唯一说了算的地方，
+// 用通用的“重试”重跑任务时，句子随之显示为合成中，不需要配音插件插手。
+
+/** 合成任务记下的进展：成功的句子（重试时保留）和这次开跑后失败的句子（每次开跑清空）。 */
+export interface SynthesisNotes {
+  done?: number[]
+  failed?: number[]
+}
+
+/** 推句子状态要用到的一个合成任务。 */
+export interface SynthesisTaskInfo {
+  status: TaskStatus
+  lineIds: number[]
+  notes: SynthesisNotes
+}
+
+/**
+ * 这个任务还算“合成中”的句子：任务在排队或运行，参数里有它，且还没做完；
+ * 运行中时这次已经失败的也不算（等着用户看出错原因）。排队时没做完的都算，重试排队后照样显示合成中。
+ */
+export function synthesizingLines(task: SynthesisTaskInfo): Set<number> {
+  if (!isTaskActive(task.status)) return new Set()
+  const finished = new Set(task.notes.done ?? [])
+  if (task.status === 'running') for (const id of task.notes.failed ?? []) finished.add(id)
+  return new Set(task.lineIds.filter((id) => !finished.has(id)))
+}
+
+/**
+ * 这次开跑要合成哪些句子：参数里的句子去掉已记为做完的；
+ * 不是强制重新生成时，再去掉已经就绪的（例如别的任务已经合成好）。
+ * 强制的句子不会因为“已就绪”被跳过，重试也只补这个任务里还没做完的。
+ */
+export function linesToSynthesize(
+  payload: { lineIds: number[]; force?: boolean },
+  done: readonly number[],
+  ready: ReadonlySet<number>,
+): number[] {
+  const finished = new Set(done)
+  return payload.lineIds.filter((id) => !finished.has(id) && (payload.force || !ready.has(id)))
 }

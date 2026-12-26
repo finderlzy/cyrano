@@ -95,6 +95,13 @@ const schemaSteps: SchemaStep[] = [
       editor.exec('ALTER TABLE dataset_materials ADD COLUMN imported INTEGER NOT NULL DEFAULT 0')
     }
   },
+  // 三：数据集加“用户声明素材已经切好”标记：之后发起清洗跳过切片。
+  (editor) => {
+    if (!editor.tableExists('dataset_datasets')) return
+    if (!editor.hasColumn('dataset_datasets', 'presliced')) {
+      editor.exec('ALTER TABLE dataset_datasets ADD COLUMN presliced INTEGER NOT NULL DEFAULT 0')
+    }
+  },
 ]
 
 export const plugin = {

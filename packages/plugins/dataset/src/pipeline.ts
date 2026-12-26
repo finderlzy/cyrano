@@ -1,4 +1,5 @@
-// 清洗流水线：一个清洗任务的每一步就是一个清洗步骤插件，每一步按素材文件逐份处理。
+// 清洗流水线：一个清洗任务的每一步就是一个清洗步骤插件。
+// 插件能一次处理多份素材（runMany）就整批交去，否则按素材文件逐份处理。
 //
 // 每份素材在每一步各有一个产出目录：<任务目录>/<步骤>/<素材编号>/，里面是音频，隐藏文件 .texts.json 是认出的文本。
 // 目录是写完后才改名放到位的，所以“目录在”就是“这份做完了”。
@@ -156,8 +157,22 @@ export function preprocessTask({ store, registry, media }: PipelineDeps): TaskTy
       }
 
       // 能把多份放到一起做的步骤：一次交去，模型只加载一次；各份的产出照旧先写临时目录，做完再各就各位。
+      // 插件每做完一份就可以报一声，那一份当场放到位，之后出错或取消，继续时不用重做它。
       if (provider.runMany && pending.length) {
-        const batch: Array<{ material: (typeof materials)[number]; output: string; partial: string; input: string; before: Record<string, string> }> = []
+        type Unit = { material: (typeof materials)[number]; output: string; partial: string; input: string; before: Record<string, string> }
+        const batch: Unit[] = []
+        const placed = new Set<number>()
+        const start = finished
+        const place = async (item: Unit, given: Record<string, string> | undefined) => {
+          if (placed.has(item.material.id)) return
+          const produced = producedOf(item.partial, provider.title)
+          // 文本没给就按文件名沿用上一步的。
+          const texts = given ?? Object.fromEntries(produced.filter((name) => name in item.before).map((name) => [name, item.before[name]!]))
+          await writeFile(join(item.partial, TEXTS), JSON.stringify(texts))
+          await rename(item.partial, item.output)
+          placed.add(item.material.id)
+          finished += 1
+        }
         try {
           for (const material of pending) {
             if (signal.aborted) return
@@ -172,28 +187,32 @@ export function preprocessTask({ store, registry, media }: PipelineDeps): TaskTy
           log(`${provider.title}：${batch.length} 份素材，共 ${files} 个文件，一次做完`)
           const result = await provider.runMany({
             dataset: { id: dataset.id, characterId: dataset.characterId, language: dataset.language },
-            items: batch.map((item) => ({ materialId: item.material.id, input: item.input, output: item.partial, texts: item.before })),
+            items: batch.map((item) => ({
+              materialId: item.material.id,
+              name: item.material.name,
+              input: item.input,
+              output: item.partial,
+              texts: item.before,
+            })),
             signal,
-            progress: (fraction) => progress((finished + fraction * batch.length) / materials.length),
+            progress: (fraction) => progress((start + fraction * batch.length) / materials.length),
             log,
+            async done(materialId, texts) {
+              const item = batch.find((unit) => unit.material.id === materialId)
+              if (!item) throw new Error(`这一批里没有素材 ${materialId}`)
+              await place(item, texts)
+            },
           })
           if (signal.aborted) throw new Error('任务已中止')
-          for (const item of batch) {
-            const produced = producedOf(item.partial, provider.title)
-            const texts =
-              result?.texts?.[item.material.id] ??
-              Object.fromEntries(produced.filter((name) => name in item.before).map((name) => [name, item.before[name]!]))
-            await writeFile(join(item.partial, TEXTS), JSON.stringify(texts))
-            await rename(item.partial, item.output)
-            finished += 1
-            progress(finished / materials.length)
-          }
+          for (const item of batch) await place(item, result?.texts?.[item.material.id])
+          progress(finished / materials.length)
         } catch (error) {
-          for (const item of batch) await rm(item.partial, { recursive: true, force: true })
+          const left = batch.filter((item) => !placed.has(item.material.id))
+          for (const item of left) await rm(item.partial, { recursive: true, force: true })
           if (signal.aborted) return
-          // 一份素材的批次出错就说是这一份；多份放一起出错说不清是哪份，只说这一步出了什么，
+          // 只剩一份没做完，出错的就是它；多份没做完时看插件有没有说是哪份，说不清就只说这一步出了什么，
           // 不把整批算到第一份头上。
-          if (batch.length === 1) throw failure(error, provider, batch[0]!.material)
+          if (left.length === 1) throw failure(error, provider, left[0]!.material)
           const details = error instanceof AppError ? error.details : {}
           const failedAt = typeof details.materialId === 'number' ? details.materialId : null
           const material = batch.find((item) => item.material.id === failedAt)?.material

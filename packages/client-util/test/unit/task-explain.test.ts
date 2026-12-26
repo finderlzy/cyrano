@@ -1,6 +1,6 @@
 // 任务出错和剩余时间怎么对用户说，按 docs/ui.md 第 5 节：
 // 错误先说发生了什么、再说怎么办，不贴异常原文；常见的原因写成人话，认不出的写“出了未知错误”；
-// 剩余时间按已用时间和完成比例线性估算，进度不足 5% 或刚开始时不给。
+// 剩余时间由后端估出范围，这里取上限；后端估不准不给时不显示。
 import { describe, expect, it } from 'vitest'
 import type { Task, TaskStep } from '@cyrano/shared'
 import {
@@ -12,7 +12,7 @@ import {
 } from '@cyrano/client-util'
 
 function step(id: string, name: string, status: TaskStep['status'], progress: number | null = null): TaskStep {
-  return { id, name, status, progress, completed: null, total: null }
+  return { id, name, status, progress, completed: null, total: null, startedAt: null, finishedAt: null }
 }
 
 function failed(error: Partial<NonNullable<Task['error']>>, stepName = '训练'): Task {
@@ -23,6 +23,8 @@ function failed(error: Partial<NonNullable<Task['error']>>, stepName = '训练')
     position: null,
     steps: [step('a', '特征提取', 'done', 1), step('b', stepName, 'failed')],
     error: { code: 'task_failed', message: '任务出错：x', details: {}, ...error },
+    progress: 0.5,
+    remaining: null,
     target: { type: 'training', id: 1 },
     belongsTo: null,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -236,42 +238,23 @@ describe('explainText：只有一段文字的错误（例如某一句合成失�
 })
 
 describe('剩余时间', () => {
-  const start = Date.parse('2026-01-01T00:00:00.000Z')
-  function running(percent: number, startedAgoSec: number): { task: Task; now: number } {
-    const task: Task = {
-      ...failed({}),
-      status: 'running',
-      error: null,
-      steps: [step('a', '合成', 'running', percent)],
-      startedAt: new Date(start).toISOString(),
-      finishedAt: null,
-    }
-    return { task, now: start + startedAgoSec * 1000 }
-  }
-
-  it('按已用时间和完成比例线性估算', () => {
-    const { task, now } = running(0.25, 60)
-    expect(taskRemainingSeconds(task, now)).toBe(180)
-    const half = running(0.5, 100)
-    expect(taskRemainingSeconds(half.task, half.now)).toBe(100)
+  const running = (remaining: Task['remaining']): Task => ({
+    ...failed({}),
+    status: 'running',
+    error: null,
+    steps: [step('a', '合成', 'running', 0.5)],
+    remaining,
+    finishedAt: null,
   })
 
-  it('进度不足 5%、刚开始、没在运行时不给', () => {
-    const low = running(0.04, 100)
-    expect(taskRemainingSeconds(low.task, low.now)).toBeNull()
-    const fresh = running(0.5, 1)
-    expect(taskRemainingSeconds(fresh.task, fresh.now)).toBeNull()
-    const queued = running(0.5, 100)
-    expect(taskRemainingSeconds({ ...queued.task, status: 'queued', startedAt: null }, queued.now)).toBeNull()
-    expect(taskRemainingSeconds({ ...queued.task, status: 'failed' }, queued.now)).toBeNull()
+  it('用后端给的范围，取上限', () => {
+    expect(taskRemainingSeconds(running({ low: 100, high: 120 }))).toBe(120)
+    expect(taskRemainingSeconds(running({ low: 60, high: 150 }))).toBe(150)
   })
 
-  it('已经做完的步骤也算进比例，没有开始时间不给', () => {
-    const { task, now } = running(0.5, 100)
-    const two: Task = { ...task, steps: [step('a', '前', 'done', 1), step('b', '后', 'running', 0.5)] }
-    // 整体 75%，用了 100 秒，还剩约 33 秒。
-    expect(taskRemainingSeconds(two, now)).toBe(33)
-    expect(taskRemainingSeconds({ ...two, startedAt: null }, now)).toBeNull()
+  it('后端估不准不给、或任务不在运行时为 null', () => {
+    expect(taskRemainingSeconds(running(null))).toBeNull()
+    expect(taskRemainingSeconds({ ...running({ low: 10, high: 12 }), status: 'failed' })).toBeNull()
   })
 
   it('写成“约剩”几秒、几分钟、几小时', () => {

@@ -4,7 +4,7 @@
 // 只要有订阅者、且订阅的任务里有排队中或运行中的，就每隔一段时间逐个读一次，读到的整个替换本地那份；
 // 都结束了或没人订阅了就停。上一轮没读完不开下一轮。
 // 这里不碰界面，所以能单独测；React 的部分在 task-view.tsx。
-import { isTaskActive, type Paginated, type Task } from '@cyrano/shared'
+import { isTaskActive, type Paginated, type Task, type TaskSummary } from '@cyrano/shared'
 
 /** 轮询间隔。任务以分钟计，晚一两秒看到进度没有影响。 */
 export const TASK_POLL_INTERVAL_MS = 1500
@@ -160,6 +160,7 @@ const titles: Record<string, string> = {
   dubbing: '配音合成',
   'dubbing-recognize': '识别台词',
   export: '导出',
+  'models-download': '下载模型',
 }
 
 /** 任务给用户看的名字；没见过的类型原样显示。 */
@@ -167,21 +168,8 @@ export function taskTitle(type: string): string {
   return titles[type] ?? type
 }
 
-export interface TaskCounts {
-  running: number
-  queued: number
-  failed: number
-}
-
-export function taskCounts(tasks: Task[]): TaskCounts {
-  const counts: TaskCounts = { running: 0, queued: 0, failed: 0 }
-  for (const task of tasks) {
-    if (task.status === 'running') counts.running += 1
-    else if (task.status === 'queued') counts.queued += 1
-    else if (task.status === 'failed') counts.failed += 1
-  }
-  return counts
-}
+/** 顶栏的计数，来自 GET /api/tasks/summary（按全部任务数，不从一页列表里数）。 */
+export type TaskCounts = TaskSummary
 
 /** 顶栏入口上的文字。有任务在做时写运行中几个、排队几个；只有出错的就写出错几个。 */
 export function taskEntryLabel(counts: TaskCounts): string {
@@ -202,16 +190,10 @@ export function markFailedSeen(seen: ReadonlySet<number>, tasks: ReadonlyArray<P
   return next.size === seen.size ? seen : next
 }
 
-/** 整个任务的完成比例（整数百分比）：已完成的步骤加正在做的那步的进度。排队中没有数据，为 null。 */
+/** 整个任务的完成比例（整数百分比），用后端按步骤权重算好的总进度。排队中没有数据，为 null。 */
 export function taskOverallPercent(task: Task): number | null {
   if (task.status === 'queued' || !task.steps.length) return null
-  if (task.status === 'succeeded') return 100
-  let done = 0
-  for (const step of task.steps) {
-    if (step.status === 'done') done += 1
-    else if (step.status === 'running') done += step.progress ?? 0
-  }
-  return Math.round((done / task.steps.length) * 100)
+  return Math.round(task.progress * 100)
 }
 
 /** 出错时给用户看的话：在哪一步、出了什么；没有失败步骤或原因里已经写明了步骤就只给原因。 */

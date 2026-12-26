@@ -1,5 +1,6 @@
 // “不清洗，直接用这些素材”：用户加进来的素材本来就是切好的干净短音频时，不走清洗，直接变成切片。
 // 用途的选法和导入已清洗好的音频一样（给 TTS 用 / 给变声用）；旁边提醒没清洗的素材训练效果可能不好。
+// link 为真时在入口处显示成蓝色链接，和“导入已清洗好的音频”一致。
 // 后端要求单份不超过 30 秒、格式合格，不合格会说出是哪些文件，这里原样显示。
 import { useState } from 'react'
 import type { Dataset } from '@cyrano/shared'
@@ -7,11 +8,11 @@ import { apiRequest } from '@cyrano/client-util'
 import { PurposeChoice, type Purpose } from './ImportCleaned'
 import { messageOf } from './view'
 
-export function UseDirectButton({ dataset, onChanged }: { dataset: Dataset; onChanged(): void }) {
+export function UseDirectButton({ dataset, onChanged, link = false }: { dataset: Dataset; onChanged(): void; link?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" className="button button-quiet" data-testid="use-direct-open" onClick={() => setOpen(true)}>
+      <button type="button" className={link ? 'button button-quiet char-link' : 'button button-quiet'} data-testid="use-direct-open" onClick={() => setOpen(true)}>
         不清洗，直接用这些素材
       </button>
       {open ? (

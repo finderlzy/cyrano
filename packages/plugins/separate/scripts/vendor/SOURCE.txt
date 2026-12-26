@@ -1,4 +1,4 @@
-本目录的代码原样取自 GPT-SoVITS（https://github.com/RVC-Boss/GPT-SoVITS），
+本目录的代码取自 GPT-SoVITS（https://github.com/RVC-Boss/GPT-SoVITS），
 提交 b4570b876f5c086819ba84e3215472733c6a7b70，按 MIT 许可证使用，许可证全文见同目录的 LICENSE。
 
   bsroformer.py                     <- tools/uvr5/bsroformer.py（文件头注明改自 ZFTurbo 的 Music-Source-Separation-Training）
@@ -6,6 +6,8 @@
   bs_roformer/attend.py             <- tools/uvr5/bs_roformer/attend.py
   bs_roformer/bs_roformer.py        <- tools/uvr5/bs_roformer/bs_roformer.py
   bs_roformer/mel_band_roformer.py  <- tools/uvr5/bs_roformer/mel_band_roformer.py
+
+改动：bsroformer.py 的 run_folder 里，单声道素材复制成两个声道再交给模型。上游读单声道得到一维数组，切块时 IndexError。
 
 上游：bsroformer.py 改自 ZFTurbo 的 Music-Source-Separation-Training
 （https://github.com/ZFTurbo/Music-Source-Separation-Training）。

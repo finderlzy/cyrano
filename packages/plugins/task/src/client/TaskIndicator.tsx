@@ -6,12 +6,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Context } from 'cordis'
 import type { Task } from '@cyrano/shared'
 import {
+  fetchTaskSummary,
   markFailedSeen,
   sortTasksForPopover,
-  taskCounts,
   taskEntryLabel,
   unseenFailedIds,
   useTaskList,
+  type TaskCounts,
   type TaskOwner,
 } from '@cyrano/client-util'
 import { TaskCard } from './TaskCard'
@@ -45,8 +46,21 @@ export function TaskIndicator({ ctx }: { ctx: Context }) {
   const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [seen, setSeen] = useState<ReadonlySet<number>>(readSeen)
-  const { tasks, reload, error } = useTaskList(showAll ? ALL_QUERY : ACTIVE_QUERY)
+  const { tasks, reload: reloadList, error } = useTaskList(showAll ? ALL_QUERY : ACTIVE_QUERY)
+  // 计数由后端按全部任务数给出；列表只有一页，从里面数会少。
+  const [counts, setCounts] = useState<TaskCounts>({ running: 0, queued: 0, failed: 0 })
   const box = useRef<HTMLDivElement>(null)
+
+  const reload = useCallback(async () => {
+    await Promise.all([
+      reloadList(),
+      fetchTaskSummary().then(setCounts, () => undefined),
+    ])
+  }, [reloadList])
+
+  useEffect(() => {
+    void fetchTaskSummary().then(setCounts, () => undefined)
+  }, [])
 
   // 浮层开着时新冒出来的失败任务也已经在眼前，一并记成看过。
   useEffect(() => {
@@ -80,7 +94,6 @@ export function TaskIndicator({ ctx }: { ctx: Context }) {
     }
   }, [open])
 
-  const counts = taskCounts(tasks)
   const sorted = sortTasksForPopover(tasks)
   const unseen = unseenFailedIds(tasks, seen)
   const label = counts.running || counts.queued ? taskEntryLabel(counts) : counts.failed ? (unseen.length ? `出错 ${unseen.length}` : '任务') : '没有任务'

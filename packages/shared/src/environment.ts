@@ -54,6 +54,8 @@ export interface ModelDownloadState {
   /** 最近的日志行。 */
   lines: string[]
   error: string | null
+  /** 最近一个下载任务的编号；从没下载过时没有。 */
+  taskId?: number
 }
 
 /** GET /api/environment/models 的响应：各按需下载的模型有没有下好，以及“全部下载”的进度。 */

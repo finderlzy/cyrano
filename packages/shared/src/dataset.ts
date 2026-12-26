@@ -20,6 +20,8 @@ export interface Dataset {
   updatedAt: string
   /** 最近一次清洗的任务；还没清洗过为 null。 */
   taskId: number | null
+  /** 用户声明素材已经切好：发起清洗时后端自动跳过切片，可以撤回。删除或整体更换数据集时清零。 */
+  presliced: boolean
   materialCount: number
   /** 等着常规清洗的素材：还没清洗过的，不含导入的已清洗音频。 */
   pendingMaterialCount: number
@@ -112,6 +114,8 @@ export interface PreprocessStepResult {
 export interface PreprocessStepItem {
   /** 素材编号，结果的文本按它认领。 */
   materialId: number
+  /** 素材上传时的文件名，写日志用。 */
+  name: string
   /** 这份素材上一步产出的音频所在的目录。 */
   input: string
   /** 这份素材这一步的产出目录，已经建好并且是空的。 */
@@ -128,6 +132,12 @@ export interface PreprocessStepBatchContext {
   /** 这一批的总进度，0 到 1。 */
   progress(fraction: number): void
   log(line: string): void
+  /**
+   * 一份素材这一步做完了（产出已经写进它的 output）就调一次，流水线当场把它放到位：
+   * 之后这一步再出错或被取消，继续时这一份不用重做。texts 同 PreprocessStepBatchResult 里这一份的。
+   * 不调也行，runMany 返回后没报过的一起放到位。
+   */
+  done(materialId: number, texts?: Record<string, string>): Promise<void>
 }
 
 export interface PreprocessStepBatchResult {

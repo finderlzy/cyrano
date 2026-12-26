@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { Context, Service } from 'cordis'
 import type { ComputeServiceRequest } from '@cyrano/shared'
 import { plugin } from '../../src/server'
-import { writeFakeModel } from '../../src/testing'
+import { fakeResources, writeFakeModel } from '../../src/testing'
 
 // 拉起推理服务时直接装的角色模型。
 const startModel = writeFakeModel(mkdtempSync(join(tmpdir(), 'cyrano-gsv-start-')), 'start')
@@ -19,6 +19,7 @@ function fakeCompute() {
   const stub = {
     status: () => ({ gpu: false, services: {}, reachable: true, access: 'none', url: 'x', environments: {} }),
     available: () => true,
+    resources: fakeResources(),
     cache: async (file: string) => file,
     refresh: async () => stub.status(),
     waitGpuChecked: async () => stub.status(),

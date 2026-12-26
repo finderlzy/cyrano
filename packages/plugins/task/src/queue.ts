@@ -3,6 +3,7 @@
 //
 // 状态以内存为准、同步写进数据库：读任务（列表、轮询）不碰数据库，
 // 每次状态或步骤变化都落库，重启时从库里读回来。
+// 总进度、剩余时间、各状态的计数也在这里算好给出，前端不再自己算。
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -13,12 +14,16 @@ import {
   type Paginated,
   type TableHandle,
   type Task,
+  type TaskInspection,
   type TaskResource,
   type TaskStatus,
   type TaskStep,
+  type TaskStepContext,
+  type TaskSummary,
   type TaskTypeDefinition,
 } from '@cyrano/shared'
-import { AppError } from '@cyrano/server-util'
+import { AppError, runInTask } from '@cyrano/server-util'
+import { overallProgress, ProgressTrack, stepFraction } from './estimate'
 
 export const taskSchema = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -36,7 +41,8 @@ export const taskSchema = `
   error TEXT,
   created_at TEXT NOT NULL,
   started_at TEXT,
-  finished_at TEXT`
+  finished_at TEXT,
+  notes TEXT NOT NULL DEFAULT '{}'`
 
 export type TaskRow = {
   id: number
@@ -55,7 +61,12 @@ export type TaskRow = {
   created_at: string
   started_at: string | null
   finished_at: string | null
+  /** 任务记下的信息（JSON 对象），见 TaskStepContext 的 note。 */
+  notes: string
 }
+
+/** 存下的一步：比对外的多了发起时写的权重（没写为 null）。 */
+type StoredStep = TaskStep & { weight: number | null }
 
 /** 内存里的一条任务，比对外的多了排队序号、占用的资源、参数和所属插件。 */
 interface Entry {
@@ -68,12 +79,15 @@ interface Entry {
   target: TaskResource
   belongsTo: TaskResource | null
   uses: TaskResource[]
-  steps: TaskStep[]
+  steps: StoredStep[]
   payload: unknown
+  notes: Record<string, unknown>
   error: ErrorBody | null
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
+  /** 正在做的那一步这次开跑后的进度记录，只在内存里，用来估剩余时间。 */
+  track: ProgressTrack | null
 }
 
 interface Registration {
@@ -100,6 +114,8 @@ export interface TaskQueueOptions {
   /** 任务结束（成功、失败、取消）时调用。 */
   onSettled?: (task: Task) => void
   warn?: (message: string, error?: unknown) => void
+  /** 现在的毫秒数，估剩余时间用；测试里换成假的时钟。 */
+  clock?: () => number
 }
 
 export interface TaskListQuery {
@@ -130,8 +146,11 @@ export class TaskQueue {
   private running: Running | null = null
   private closed = false
   private nextSeq = 1
+  private readonly clock: () => number
 
-  constructor(private readonly options: TaskQueueOptions) {}
+  constructor(private readonly options: TaskQueueOptions) {
+    this.clock = options.clock ?? Date.now
+  }
 
   // 启动：从库里读回所有任务。上次没跑完的标为中断，正在做的那步记为失败，由用户决定是否重试。
   init(): void {
@@ -150,7 +169,9 @@ export class TaskQueue {
         details: {},
       }
       for (const step of entry.steps) {
-        if (step.status === 'running') step.status = 'failed'
+        if (step.status !== 'running') continue
+        step.status = 'failed'
+        step.finishedAt = entry.finishedAt
       }
       this.save(entry)
       this.log(entry, '后端重启，任务被中断')
@@ -185,13 +206,16 @@ export class TaskQueue {
     if (!registration) throw new Error(`任务类型没有登记：${input.type}`)
     if (!input.steps.length) throw new Error('任务至少要有一步')
     const createdAt = now()
-    const steps: TaskStep[] = input.steps.map((step) => ({
+    const steps: StoredStep[] = input.steps.map((step) => ({
       id: step.id,
       name: step.name,
       status: 'pending',
       progress: null,
       completed: null,
       total: null,
+      startedAt: null,
+      finishedAt: null,
+      weight: typeof step.weight === 'number' && Number.isFinite(step.weight) ? Math.max(0, step.weight) : null,
     }))
     const seq = this.nextSeq++
     const row = this.options.table.insert({
@@ -210,6 +234,7 @@ export class TaskQueue {
       created_at: createdAt,
       started_at: null,
       finished_at: null,
+      notes: '{}',
     })
     const entry = this.fromRow(row)
     this.entries.set(entry.id, entry)
@@ -222,6 +247,28 @@ export class TaskQueue {
   get(id: number): Task | undefined {
     const entry = this.entries.get(id)
     return entry ? this.view(entry) : undefined
+  }
+
+  /** 任务连同参数和记下的信息（都是副本）。 */
+  inspect<P = unknown>(id: number): TaskInspection<P> | undefined {
+    const entry = this.entries.get(id)
+    if (!entry) return undefined
+    return {
+      task: this.view(entry),
+      payload: structuredClone(entry.payload) as P,
+      notes: structuredClone(entry.notes),
+    }
+  }
+
+  /** 运行中、排队中、出错的任务各有几个，按全部任务数。 */
+  summary(): TaskSummary {
+    const counts: TaskSummary = { running: 0, queued: 0, failed: 0 }
+    for (const entry of this.entries.values()) {
+      if (entry.status === 'running') counts.running += 1
+      else if (entry.status === 'queued') counts.queued += 1
+      else if (entry.status === 'failed') counts.failed += 1
+    }
+    return counts
   }
 
   /** 按新到旧排列。 */
@@ -255,6 +302,16 @@ export class TaskQueue {
     } catch (error) {
       this.options.warn?.(`写任务 ${target.id} 的日志失败`, error)
     }
+  }
+
+  /** 所属资源是它的任务里编号最大（最近发起）的一个。 */
+  latestOf(resource: TaskResource): Task | undefined {
+    let latest: Entry | undefined
+    for (const entry of this.entries.values()) {
+      if (entry.target.type !== resource.type || entry.target.id !== resource.id) continue
+      if (!latest || entry.id > latest.id) latest = entry
+    }
+    return latest ? this.view(latest) : undefined
   }
 
   /** 排队中或运行中、所属资源或用到的资源里有它的任务，按编号从小到大。 */
@@ -311,6 +368,8 @@ export class TaskQueue {
       step.progress = null
       step.completed = null
       step.total = null
+      step.startedAt = null
+      step.finishedAt = null
     }
     this.save(entry)
     this.log(entry, '重试')
@@ -394,36 +453,67 @@ export class TaskQueue {
       step.progress = null
       step.completed = null
       step.total = null
+      step.startedAt = now()
+      step.finishedAt = null
+      const track = new ProgressTrack()
+      entry.track = track
       this.save(entry)
       this.log(entry, `开始：${step.name}`)
       try {
-        await definition.run({
+        const context: TaskStepContext<any> = {
           task: this.view(entry),
           step: step.id,
           payload: entry.payload,
           signal,
           progress: (fraction) => {
-            if (!signal.aborted && step.status === 'running') step.progress = clamp(fraction)
+            if (signal.aborted || step.status !== 'running') return
+            step.progress = clamp(fraction)
+            track.record(step.progress, this.clock())
           },
           count: (completed, total) => {
             if (signal.aborted || step.status !== 'running') return
             const all = Math.max(0, Math.floor(total))
             step.total = all
             step.completed = Math.min(all, Math.max(0, Math.floor(completed)))
+            // 只报条数的步骤用条数估剩余时间；报了进度的以进度为准。
+            if (step.progress === null) {
+              const fraction = stepFraction(step)
+              if (fraction !== null) track.record(fraction, this.clock())
+            }
           },
           log: (line) => this.log(entry, line),
-        })
+          // 中止之后也记：例如取消时刚合成好的句子已经存下了，要记成做完。
+          note: (key, value) => {
+            if (value === undefined) delete entry.notes[key]
+            else entry.notes[key] = JSON.parse(JSON.stringify(value))
+            this.save(entry)
+          },
+          notes: () => structuredClone(entry.notes),
+        }
+        const scope = {
+          id: entry.id,
+          signal,
+          note: (key: string, value: unknown) => context.note(key, value),
+          notes: () => context.notes(),
+          log: (line: string) => this.log(entry, line),
+        }
+        // 这一步里调用到的一切（计算端、资源租约）都经 currentTask() 认得这个任务。
+        await runInTask(scope, () => definition.run(context))
       } catch (error) {
+        entry.track = null
         if (signal.aborted) return
         step.status = 'failed'
+        step.finishedAt = now()
         const body = toErrorBody(error)
         this.log(entry, `失败：${step.name}：${body.message}`)
         this.finish(entry, 'failed', body)
         return
       }
+      entry.track = null
       if (signal.aborted) return
       step.status = 'done'
       step.progress = 1
+      step.finishedAt = now()
       this.save(entry)
       this.log(entry, `完成：${step.name}`)
     }
@@ -441,7 +531,10 @@ export class TaskQueue {
       if (step.status !== 'running') continue
       step.status = reason === 'unregistered' ? 'failed' : 'pending'
       step.progress = null
+      if (step.status === 'failed') step.finishedAt = now()
+      else step.startedAt = null
     }
+    entry.track = null
     if (reason === 'cancel') {
       this.finish(entry, 'cancelled', null)
       this.log(entry, message ?? '已取消，正在停止')
@@ -480,6 +573,7 @@ export class TaskQueue {
       error: entry.error ? JSON.stringify(entry.error) : null,
       started_at: entry.startedAt,
       finished_at: entry.finishedAt,
+      notes: JSON.stringify(entry.notes),
     })
   }
 
@@ -493,13 +587,22 @@ export class TaskQueue {
       target: { type: row.target_type, id: row.target_id },
       belongsTo: row.belongs_type !== null && row.belongs_id !== null ? { type: row.belongs_type, id: row.belongs_id } : null,
       uses: JSON.parse(row.uses) as TaskResource[],
-      // 旧版本存下的步骤没有计数两项，读回来补成 null。
-      steps: (JSON.parse(row.steps) as TaskStep[]).map((step) => ({ ...step, completed: step.completed ?? null, total: step.total ?? null })),
+      // 旧版本存下的步骤没有计数、时间、权重这几项，读回来补成 null。
+      steps: (JSON.parse(row.steps) as Array<Partial<StoredStep> & TaskStep>).map((step) => ({
+        ...step,
+        completed: step.completed ?? null,
+        total: step.total ?? null,
+        startedAt: step.startedAt ?? null,
+        finishedAt: step.finishedAt ?? null,
+        weight: step.weight ?? null,
+      })),
       payload: JSON.parse(row.payload),
+      notes: row.notes ? (JSON.parse(row.notes) as Record<string, unknown>) : {},
       error: row.error ? (JSON.parse(row.error) as ErrorBody) : null,
       createdAt: row.created_at,
       startedAt: row.started_at,
       finishedAt: row.finished_at,
+      track: null,
     }
   }
 
@@ -510,7 +613,9 @@ export class TaskQueue {
       type: entry.type,
       status: entry.status,
       position: entry.status === 'queued' ? this.positionOf(entry) : null,
-      steps: entry.steps.map((step) => ({ ...step })),
+      steps: entry.steps.map(({ weight: _weight, ...step }) => ({ ...step })),
+      progress: overallProgress(entry.steps, entry.status === 'succeeded'),
+      remaining: this.remainingOf(entry),
       error: entry.error ? { ...entry.error, details: { ...entry.error.details } } : null,
       target: { ...entry.target },
       belongsTo: entry.belongsTo ? { ...entry.belongsTo } : null,
@@ -518,6 +623,15 @@ export class TaskQueue {
       startedAt: entry.startedAt,
       finishedAt: entry.finishedAt,
     }
+  }
+
+  // 剩余时间只在运行中、有一步正在做时估，用这一步这次开跑后的进度。
+  private remainingOf(entry: Entry): Task['remaining'] {
+    if (entry.status !== 'running' || !entry.track) return null
+    const index = entry.steps.findIndex((step) => step.status === 'running')
+    if (index < 0) return null
+    const later = entry.steps.slice(index + 1).filter((step) => step.status !== 'done').map((step) => step.weight)
+    return entry.track.estimate(this.clock(), entry.steps[index]!.weight, later)
   }
 
   // 前面还有几个：正在运行的那个，加上排在它前面的。

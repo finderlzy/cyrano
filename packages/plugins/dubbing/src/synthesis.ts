@@ -1,5 +1,6 @@
 // 配音生成任务：一个工程待合成的句子放进一个任务，声音来源只调一次。
-// 每句合成完立刻存回宿主；取消或失败后已合成的句子保留，重试时只补还没合成的。
+// 每句合成完立刻存回宿主，并记进任务（键 done）；取消或失败后已合成的句子保留，重试时只补任务里还没做完的。
+// 句子“合成中”由任务参数和这些记录推出（见 state.ts），不另存状态；强制重新生成（force）写在参数里。
 // 整条音轨变声的来源（变声配音）同样只调一次：它自己决定要不要重新变整条音轨，再把各句切出来存。
 import { randomUUID } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
@@ -14,12 +15,15 @@ import {
 import { AppError } from '@cyrano/server-util'
 import { audioBufferDuration, type MediaTools } from '@cyrano/server-util/media'
 import type { VoiceSourceRegistry } from './registry'
+import { linesToSynthesize, type SynthesisNotes } from './state'
 import type { DubbingStore } from './store'
 import { ensureTrack } from './track'
 
 export interface SynthesisPayload {
   dubbingId: number
   lineIds: number[]
+  /** 强制重新生成：已经就绪的句子也重做。旧版本发起的任务没有这一项，按 false。 */
+  force?: boolean
 }
 
 export const synthesisSteps = [{ id: 'synthesize', name: '逐句合成' }]
@@ -31,14 +35,21 @@ export function synthesisTask(
 ): TaskTypeDefinition<SynthesisPayload> {
   return {
     type: 'dubbing',
-    async run({ payload, signal, progress, count, log }) {
+    async run({ payload, signal, progress, count, log, note, notes }) {
       const project = store.findProject(payload.dubbingId)
       if (!project) throw AppError.notFound('配音工程不存在', ErrorCodes.dubbingNotFound)
-      const wanted = new Set(payload.lineIds)
-      // 重试时已经合成好的句子不再做。
-      const lines = store
-        .allLines(project)
-        .filter((line) => wanted.has(line.id) && line.voice !== 'silent' && line.state !== 'ready')
+      // 这个任务做完了哪些句子（重试时保留），这次失败了哪些（每次开跑清空）。
+      const recorded = notes() as SynthesisNotes
+      const done = [...(recorded.done ?? [])]
+      const failedIds: number[] = []
+      note('failed', failedIds)
+      // 不看任务算出的状态：这个任务自己的句子此时都显示为合成中，要看的是它们本身是否已经就绪。
+      const all = store.allLines(project, { ignoreTasks: true })
+      const ready = new Set(all.filter((line) => line.state === 'ready').map((line) => line.id))
+      const wanted = new Set(linesToSynthesize(payload, done, ready))
+      const lines = all.filter((line) => wanted.has(line.id) && line.voice !== 'silent')
+      // 重试时这次要做的句子上次的出错原因清掉。
+      store.clearLineErrors(lines.map((line) => line.id))
       if (!lines.length) {
         log('没有需要补合成的句子')
         return
@@ -107,6 +118,7 @@ export function synthesisTask(
               modelId: line.effectiveModelId,
               referenceId: line.effectiveReferenceId,
             })),
+            force: payload.force === true,
             signal,
             progress: (fraction) => emit((before + fraction * group.length) / lines.length),
             log,
@@ -120,6 +132,8 @@ export function synthesisTask(
                 })
               }
               await store.saveLineAudio(found.row, audio, duration, { ...snapshot, track: provider.scope === 'track' })
+              done.push(lineId)
+              note('done', done)
               handled.add(lineId)
               saved += 1
               report()
@@ -127,6 +141,8 @@ export function synthesisTask(
             fail(lineId, message) {
               const found = store.findLine(lineId)
               if (found) store.failLine(found.row, message)
+              failedIds.push(lineId)
+              note('failed', failedIds)
               handled.add(lineId)
               failed += 1
               firstReason ??= message
@@ -155,8 +171,10 @@ export function synthesisTask(
           failed += 1
           const found = store.findLine(line.id)
           if (found) store.failLine(found.row, '声音来源没有返回这一句的结果')
+          failedIds.push(line.id)
         }
       }
+      note('failed', failedIds)
       report()
       if (saved === 0) {
         throw new AppError(500, ErrorCodes.taskFailed, '这一批句子都没有合成成功', {

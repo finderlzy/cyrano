@@ -1,5 +1,5 @@
 // 清洗出错后继续或跳过，对着 docs/api.md 5.2 节“出错与继续”：
-// 按步骤和素材文件逐份处理，出错后继续只做没做完的；出错信息写明哪一步、哪份素材、什么原因；
+// 每一步把所有素材一次交给脚本，脚本做完一份交回一份；出错后继续只做没做完的；出错信息写明哪一步、哪份素材、什么原因；
 // 跳过只对可跳过的步骤，去掉那一步后接着做。
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Context } from 'cordis'
@@ -96,31 +96,34 @@ describe('某份素材在某一步出错', () => {
     const done = await h.waitTask(failed.id)
     expect(done.status).toBe('succeeded')
     const ran = clean(before)
-    // 去背景音两份都做完了，不再跑；去混响只补 b；切片各素材一次，识别两份一次做完。
-    expect(ran.map(([script]) => script)).toEqual(['dereverb.py', 'slice.py', 'slice.py', 'asr.py'])
-    expect(ran[0]![1]).toEqual([`${b.id}.wav`])
-    expect(ran[1]![1]).toEqual([`${a.id}.wav`])
-    expect(ran[2]![1]).toEqual([`${b.id}.wav`])
+    // 去背景音两份都做完了，不再跑；去混响里 a 在出错前已经做完交回，只补 b；切片、识别两份一次做完。
+    expect(ran.map(([script]) => script)).toEqual(['dereverb.py', 'slice.py', 'asr.py'])
+    expect(ran[0]![1]).toEqual([`${b.id}/${b.id}.wav`])
+    expect(ran[1]![1]).toEqual([`${a.id}/${a.id}.wav`, `${b.id}/${b.id}.wav`])
     expect(await h.dataset(dataset.characterId)).toMatchObject({ sliceCount: 5, pendingMaterialCount: 0, unreviewedCount: 5 })
     const slices = (await h.request(`/api/datasets/${dataset.id}/slices`)).body.items
     expect(slices.map((slice: { materialId: number }) => slice.materialId)).toEqual([a.id, a.id, a.id, b.id, b.id])
   })
 
-  it('取消后继续同样只做没做完的', async () => {
-    const { dataset } = await twoMaterials()
+  it('取消后继续同样只做没做完的：取消前已经做完的那份留下', async () => {
+    const { dataset, a, b } = await twoMaterials()
     h.fake({ stepMs: 400 })
-    const base = readFakeCalls(h.root).length
     const started = await h.preprocess(dataset.id)
+    const log = async () => (await h.request(`/api/tasks/${started.taskId}/log`)).body.lines.join('\n') as string
     // 去背景音第一份做完、第二份还在做时取消。
-    await h.waitTask(started.taskId!, () => calls(base).filter((call) => call.script === 'separate.py').length >= 2)
+    for (const deadline = Date.now() + 10000; !(await log()).includes('去背景音：b.wav（第 2/2 份）'); ) {
+      if (Date.now() > deadline) throw new Error('去背景音没有做到第二份')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
     await h.send('POST', `/api/tasks/${started.taskId}/cancel`)
     await h.waitTask(started.taskId!, (task) => task.status === 'cancelled')
     h.fake({ stepMs: 0 })
     const before = readFakeCalls(h.root).length
     expect((await h.send('POST', `/api/tasks/${started.taskId}/retry`)).status).toBe(202)
     expect((await h.waitTask(started.taskId!)).status).toBe('succeeded')
-    const separate = calls(before).filter((call) => call.script === 'separate.py')
-    expect(separate).toHaveLength(1)
+    const separate = clean(before).filter(([script]) => script === 'separate.py')
+    expect(separate).toEqual([['separate.py', [`${b.id}/${b.id}.wav`]]])
+    expect(a.id).not.toBe(b.id)
   })
 
   it('重新发起清洗是另一个任务，从头做，不沿用之前任务留下的结果', async () => {
@@ -134,7 +137,10 @@ describe('某份素材在某一步出错', () => {
     const again = await h.preprocess(dataset.id)
     expect(again.taskId).not.toBe(failed.id)
     expect((await h.waitTask(again.taskId!)).status).toBe('succeeded')
-    expect(calls(before).filter((call) => call.script === 'separate.py')).toHaveLength(2)
+    // 两份放在一起，一次做完。
+    const separate = calls(before).filter((call) => call.script === 'separate.py')
+    expect(separate).toHaveLength(1)
+    expect(separate[0]!.inputs).toHaveLength(2)
   })
 
   it('出错后删掉出错的素材，继续就只做剩下的', async () => {
@@ -168,17 +174,34 @@ describe('跳过 POST /api/datasets/{id}/preprocess/skip', () => {
     const done = await h.waitTask(failed.id)
     expect(done.status).toBe('succeeded')
     expect(done.steps.map((step) => step.id)).toEqual(['separate', 'slice', 'asr'])
-    // 去混响不再跑，切片接的是去背景音的产出；识别两份一次做完。
-    expect(calls(before).map((call) => call.script)).toEqual(['slice.py', 'slice.py', 'asr.py'])
+    // 去混响不再跑，切片接的是去背景音的产出；切片、识别都是两份一次做完。
+    expect(calls(before).map((call) => call.script)).toEqual(['slice.py', 'asr.py'])
     expect(await h.dataset(dataset.characterId)).toMatchObject({ sliceCount: 5, pendingMaterialCount: 0 })
+  })
+
+  it('202：切片可以跳过，失败后跳过去接着做识别', async () => {
+    const { dataset } = await twoMaterials()
+    h.fake({ failScript: 'slice.py' })
+    const failed = await h.waitTask((await h.preprocess(dataset.id)).taskId!)
+    expect(failed.status).toBe('failed')
+    h.fake({ failScript: undefined })
+    const before = readFakeCalls(h.root).length
+    const reply = await skip(dataset.id, { step: 'slice' })
+    expect(reply.status).toBe(202)
+    const done = await h.waitTask(failed.id)
+    expect(done.status).toBe('succeeded')
+    expect(done.steps.map((step) => step.id)).toEqual(['separate', 'dereverb', 'asr'])
+    expect(calls(before).map((call) => call.script)).toEqual(['asr.py'])
+    expect(await h.dataset(dataset.characterId)).toMatchObject({ pendingMaterialCount: 0 })
   })
 
   it('422 preprocess_step_required：不可跳过的步骤', async () => {
     const { dataset } = await twoMaterials()
-    h.fake({ failScript: 'slice.py' })
+    h.fake({ failScript: 'asr.py' })
     const failed = await h.waitTask((await h.preprocess(dataset.id)).taskId!)
+    expect(failed.status).toBe('failed')
     h.fake({ failScript: undefined })
-    const reply = await skip(dataset.id, { step: 'slice' })
+    const reply = await skip(dataset.id, { step: 'asr' })
     expect(reply.status).toBe(422)
     expect(reply.body.code).toBe('preprocess_step_required')
     expect((await h.task(failed.id)).steps.map((step) => step.id)).toEqual(['separate', 'dereverb', 'slice', 'asr'])

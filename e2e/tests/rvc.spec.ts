@@ -130,7 +130,7 @@ test('导入已清洗好的音频（给变声用）：直接成为已校对的�
   const slices = (await api('GET', `/api/datasets/${dataset.id}/slices`)).body.items
   expect(slices.map((slice: { text: string; reviewed: boolean }) => [slice.text, slice.reviewed])).toEqual([['', true], ['', true]])
   await expect(page.getByTestId('step-clean')).toHaveAttribute('data-state', 'done')
-  await expect(page.getByTestId('preprocess-start')).toHaveCount(0)
+  await expect(page.locator('[data-action="run"]')).toHaveCount(0)
 
   // 变声直接训练。
   await expect(page.getByTestId('step-model')).toHaveAttribute('data-state', 'active')

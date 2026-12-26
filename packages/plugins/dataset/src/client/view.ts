@@ -76,6 +76,97 @@ export function canSkipStep(task: Task, steps: PreprocessStep[], stepId: string)
   return !!step?.skippable && task.steps.at(-1)?.id !== stepId
 }
 
+/**
+ * 语音识别前的提醒按什么顺序排三个选项：
+ * 素材全部在 15 秒以内就把“我的素材已经切好了”放第一，有更长的音频就把“去切片”放第一。
+ */
+export type SliceReminderChoice = 'declared' | 'direct' | 'slice'
+
+export function reminderOrder(materials: Array<{ duration: number }>): SliceReminderChoice[] {
+  const allShort = materials.every((material) => material.duration <= 15)
+  return allShort ? ['declared', 'direct', 'slice'] : ['slice', 'declared', 'direct']
+}
+
+export type StepActionKind = 'run' | 'retry' | 'skip' | 'undo'
+
+/** 步骤块上唯一的按钮：做这一步、重试、跳过失败的步骤，或撤回“自带切片”。 */
+export interface StepAction {
+  kind: StepActionKind
+  label: string
+  primary: boolean
+  /** run：发起清洗时要跳过的前面步骤；skip：要跳过的失败步骤。 */
+  skip?: string[]
+  step?: string
+}
+
+export interface StepBlockView {
+  id: string
+  state: StepCardState
+  action: StepAction | null
+}
+
+/**
+ * 每个清洗步骤块现在显示的状态和那一个按钮。
+ * 清洗失败或取消时，失败块给“重试这一步”，它的下一块（若失败步骤可跳过）给“跳过失败步骤”；
+ * 其余有空闲素材可清洗时，每个还没做的块给“做这一步”（从这一步一直做到识别，跳过前面的步骤），
+ * 第一个该做的块是主按钮；声明了自带切片的块给“撤回”。
+ */
+export function stepActions(steps: PreprocessStep[], dataset: Dataset, task: Task | undefined): StepBlockView[] {
+  const busy = dataset.status === 'preprocessing' || (task !== undefined && isTaskActive(task.status))
+  const cards = stepCardStates(steps, dataset, task)
+  const blocks: StepBlockView[] = steps.map((step, index) => ({
+    id: step.id,
+    state: cards[index]!.state,
+    action: null,
+  }))
+  const find = (id: string) => blocks.find((block) => block.id === id)
+
+  // 声明已切好的块可以撤回：撤回就是设回 presliced = false。
+  if (!busy) {
+    for (const block of blocks) {
+      if (block.state === 'declared') block.action = { kind: 'undo', label: '撤回', primary: false }
+    }
+  }
+  if (busy) return blocks
+
+  const retryable = task && !isTaskActive(task.status) && (task.status === 'failed' || task.status === 'cancelled')
+  if (retryable) {
+    const target = resumeStep(task)
+    if (target) {
+      const targetBlock = find(target.id)
+      if (targetBlock && targetBlock.state !== 'declared') {
+        targetBlock.action = { kind: 'retry', label: '重试这一步', primary: true }
+      }
+      const provider = steps.find((step) => step.id === target.id)
+      const targetIndex = task.steps.findIndex((step) => step.id === target.id)
+      const next = task.steps.slice(targetIndex + 1).find((step) => step.status !== 'done')
+      const nextBlock = next ? find(next.id) : undefined
+      if (targetBlock && targetBlock.state !== 'declared' && nextBlock && canSkipStep(task, steps, target.id) && provider) {
+        nextBlock.action = { kind: 'skip', label: `跳过${provider.title}`, primary: false, step: target.id }
+      }
+    }
+    return blocks
+  }
+
+  const canStart = dataset.pendingMaterialCount > 0
+  if (canStart) {
+    let primaryGiven = false
+    for (const [index, block] of blocks.entries()) {
+      if (block.action) continue
+      if (block.state !== 'pending' && block.state !== 'skipped') continue
+      const skip = steps.slice(0, index).map((step) => step.id)
+      block.action = { kind: 'run', label: '做这一步', primary: false, skip }
+    }
+    for (const block of blocks) {
+      if (block.action?.kind === 'run' && !primaryGiven) {
+        block.action = { ...block.action, primary: true }
+        primaryGiven = true
+      }
+    }
+  }
+  return blocks
+}
+
 /** “不清洗，直接用这些素材”：有还没清洗的素材、且这会儿没在清洗时才给。 */
 export function canUseDirectly(dataset: Dataset): boolean {
   return dataset.status !== 'preprocessing' && dataset.pendingMaterialCount > 0
@@ -94,7 +185,7 @@ export function cleanStatusPart(report: Pick<BlockReport, 'state' | 'busy'>): st
   return null
 }
 
-export type StepCardState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
+export type StepCardState = 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'declared'
 
 export const stepCardLabels: Record<StepCardState, string> = {
   pending: '未开始',
@@ -102,6 +193,7 @@ export const stepCardLabels: Record<StepCardState, string> = {
   done: '完成',
   failed: '失败',
   skipped: '已跳过',
+  declared: '完成（自带）',
 }
 
 /**
@@ -116,6 +208,8 @@ export function stepCardStates(
 ): Array<{ id: string; state: StepCardState }> {
   const useTask = task && (task.status !== 'succeeded' || dataset.pendingMaterialCount === 0)
   return steps.map((step) => {
+    // 用户声明素材已经切好：清洗时跳过切片，这块显示已完成但标“自带”，和 cyrano 自己切的区分开。
+    if (step.id === 'slice' && dataset.presliced) return { id: step.id, state: 'declared' as const }
     if (!useTask) return { id: step.id, state: 'pending' as const }
     const inTask = task.steps.find((item) => item.id === step.id)
     if (!inTask) return { id: step.id, state: 'skipped' as const }

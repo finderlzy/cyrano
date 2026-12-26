@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from 'cordis'
 import { languages, type Language, type Character } from '@cyrano/shared'
-import { apiGet, apiRequest, useQueryId } from '@cyrano/client-util'
+import { HelpTip, apiGet, apiRequest, useQueryId } from '@cyrano/client-util'
 import { CharacterDetail } from './CharacterDetail'
 import { StatusLine } from './StatusLine'
 import { Steps, useRevision } from './Steps'
@@ -102,7 +102,7 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
                 </option>
               ))}
             </select>
-            <span className="muted small lang-hint">角色素材里说的是哪种语言，决定用哪个识别模型。</span>
+            <HelpTip>角色素材里说的是哪种语言，决定用哪个识别模型。</HelpTip>
           </div>
         </div>
         <div className="modal-actions">
@@ -166,7 +166,6 @@ export function CharactersPage({ ctx }: { ctx: Context }) {
           <div className="char-list-head">
             <div>
               <h1>全部角色</h1>
-              <p className="muted small">一个角色一张卡片；有几个模型、还差什么，都写在上面。</p>
             </div>
             <button type="button" className="button button-primary" data-testid="character-new" onClick={() => setCreating(true)}>
               + 新建角色

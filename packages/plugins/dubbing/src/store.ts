@@ -11,7 +11,6 @@ import {
   MAX_LINE_VERSIONS,
   dubbingLineStates,
   dubbingMaterialFacts,
-  isTaskActive,
   voiceCategoryLabels,
   voiceCategoryOfScope,
   type DubbingDetail,
@@ -95,8 +94,9 @@ export interface LineRow extends Record<string, unknown> {
   synth_track: number
   /** 当前选中的生成版本。 */
   version_id: number | null
-  /** 正在等所属任务合成：任务结束或这一句合成好、出错后清零。 */
+  /** 旧版本记“正在等所属任务合成”的列，已不再读写（表结构只能往后加，列留着）。合成中改由任务推出。 */
   busy: number
+  /** 最近一次把这一句排进去的合成任务。 */
   task_id: number
   error: string | null
   created_at: string
@@ -227,6 +227,8 @@ export interface DubbingStoreOptions {
   versions: TableHandle<VersionRow>
   exports: TableHandle<ExportRow>
   taskStatus(taskId: number): TaskStatus | undefined
+  /** 工程里正在合成中的句子：由进行中的合成任务的参数和进展推出，见 state.ts 的 synthesizingLines。 */
+  synthesizingLines(dubbingId: number): ReadonlySet<number>
   /** 这一类出声方式默认用的声音来源：变声是第一个整条音轨变声的，TTS 是第一个逐句合成的；没有时返回 null。 */
   defaultVoiceSource(category: 'convert' | 'tts'): string | null
   /** 工程现在正在排队或运行的任务（合成、识别或导出）。 */
@@ -555,7 +557,8 @@ export class DubbingStore {
     return target
   }
 
-  private pendingLines(project: DubbingRow): PendingLine[] {
+  private pendingLines(project: DubbingRow, ignoreTasks = false): PendingLine[] {
+    const synthesizing = ignoreTasks ? new Set<number>() : this.options.synthesizingLines(project.id)
     const rows = this.options.lines.find({ dubbing_id: project.id }, { orderBy: 'start_time', direction: 'asc' })
     // 同一开始时间按先后排；SQL 只能按一列，这里再排一次。
     rows.sort((a, b) => a.start_time - b.start_time || a.idx - b.idx)
@@ -571,7 +574,6 @@ export class DubbingStore {
       // 来源的插件关掉后不知道它是哪一类，按合成时记下的算，已经生成的音频照常可以导出。
       const scope: VoiceSourceScope = source?.scope ?? (row.synth_track === 1 ? 'track' : 'line')
       const effective = this.effective(row, project, scope)
-      const status = row.task_id ? this.options.taskStatus(row.task_id) : undefined
       const checkReason =
         source && source.available && source.id !== 'silent'
           ? this.options.checkVoice(source.id, {
@@ -602,8 +604,8 @@ export class DubbingStore {
         synthReferenceId: row.synth_reference_id,
         modelId: effective.modelId,
         referenceId: effective.stateReferenceId,
-        // 只有还在等所属任务合成的句子才是合成中；已经合成好的马上可以导出、试听。
-        taskActive: row.busy === 1 && status !== undefined && isTaskActive(status),
+        // 只有还在等任务合成的句子才是合成中；已经合成好的马上可以导出、试听。
+        taskActive: synthesizing.has(row.id),
         synthesizeReason,
         track: scope === 'track',
       })
@@ -682,8 +684,12 @@ export class DubbingStore {
     return pending.map(({ view }) => ({ ...view, overlap: overlaps.get(view.id) ?? false }))
   }
 
-  allLines(project: DubbingRow): DubbingLine[] {
-    return this.withOverlaps(this.pendingLines(project))
+  /**
+   * 工程的全部台词。ignoreTasks 为真时不看合成任务，算出“没有任务在做时”的状态：
+   * 合成任务自己用它判断哪些句子已经就绪。
+   */
+  allLines(project: DubbingRow, options: { ignoreTasks?: boolean } = {}): DubbingLine[] {
+    return this.withOverlaps(this.pendingLines(project, options.ignoreTasks))
   }
 
   listLines(id: number, page: number, size: number): Paginated<DubbingLine> {
@@ -793,12 +799,19 @@ export class DubbingStore {
     return this.options.lines.get(row.id) ?? updated
   }
 
-  /** 这些句子排进了任务：标成等着合成，之前的出错原因清掉。 */
+  /** 这些句子排进了任务：记下任务编号，之前的出错原因清掉。合成中与否由任务推出，这里不记。 */
   setLineTask(ids: number[], taskId: number): void {
     this.options.lines.transaction(() => {
       for (const id of ids) {
-        this.options.lines.update(id, { task_id: taskId, busy: 1, error: null, updated_at: now() })
+        this.options.lines.update(id, { task_id: taskId, error: null, updated_at: now() })
       }
+    })
+  }
+
+  /** 重新开跑（例如重试）时，要做的句子上次的出错原因清掉。 */
+  clearLineErrors(ids: number[]): void {
+    this.options.lines.transaction(() => {
+      for (const id of ids) this.options.lines.update(id, { error: null, updated_at: now() })
     })
   }
 
@@ -846,7 +859,6 @@ export class DubbingStore {
       synth_reference_id: snapshot.referenceId,
       synth_track: snapshot.track ? 1 : 0,
       version_id: version.id,
-      busy: 0,
       error: null,
       updated_at: now(),
     })
@@ -867,7 +879,7 @@ export class DubbingStore {
   }
 
   failLine(row: LineRow, message: string): void {
-    this.options.lines.update(row.id, { error: message, busy: 0, updated_at: now() })
+    this.options.lines.update(row.id, { error: message, updated_at: now() })
   }
 
   async readLineAudio(row: LineRow): Promise<Buffer | null> {

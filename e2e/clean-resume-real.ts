@@ -1,9 +1,10 @@
 // 用真实的计算容器、真实的清洗模型和真实的浏览器验证“清洗中途出错后继续，不重跑已完成的步骤和已处理完的文件”：
 // 传三份素材：两份真人语音拼成的音频，中间夹一份纯静音的“坏文件”。去背景音对静音照常，去混响读到静音会报错，
 // 切片对静音切不出任何片段，所以这个坏文件会在这两步各出一次错：
-// 一、去混响对静音那份出错：页面上清洗校对这一步变红，红字写明“去混响在‘静音.wav’出错”，给出“从去混响继续”“跳过去混响”和“看日志”；
-//     删掉坏文件后继续：去背景音不再跑，去混响只补还没做的那一份，切片、识别各做两份，得到切片和识别文本；
-// 二、同样的素材点“跳过去混响”：这一步从任务里去掉，接着切片对静音出错（切片不能跳过，没有跳过按钮），删掉它再继续；
+// 一、去混响对静音那份出错：页面上清洗校对这一步变红，红字写明“去混响在‘静音.wav’出错”，失败块给“重试这一步”，切片块给“跳过去混响”，还有“看日志”；
+//     删掉坏文件后继续：去背景音不再跑，去混响只补还没做的那一份，切片、识别两份一次做完，得到切片和识别文本；
+// 二、同样的素材点“跳过去混响”：这一步从任务里去掉，接着切片对静音出错（切片可跳过，识别块给出“跳过切片”），删掉它再继续；
+// 每一步把所有素材一次交给脚本，只起一个进程；做完一份交回一份，出错前做完的留下。
 // 靠计算容器的运行记录核对每一步起了几个进程，证明已完成的步骤和已处理完的文件没有重跑。
 //
 // 不下载任何东西。计算容器要先起好：pnpm compute:build && pnpm compute:stage -- ... && pnpm compute:start
@@ -178,7 +179,7 @@ try {
     const materials = (await call('GET', `/api/datasets/${dataset.id}/materials`)).body as Array<{ id: number; name: string }>
     await page.goto(web('/characters'))
     await page.getByTestId('character-item-' + character.id).click()
-    await page.getByTestId('preprocess-start').click()
+    await page.getByTestId('step-action-separate').click()
     await waitState('error')
     const taskId = (await call('GET', `/api/datasets/${dataset.id}`)).body.taskId as number
     const failed = (await call('GET', `/api/tasks/${taskId}`)).body as Task
@@ -195,21 +196,21 @@ try {
   check(one.failed.error?.code === 'preprocess_failed' && one.failed.error.details.file === '静音.wav', '错误码和 details 里写着出错的文件')
   const shown = await expectText(`task-error-${one.taskId}`, '静音.wav', 10_000)
   check(shown.includes('去混响在“静音.wav”出错'), `页面红字写明哪一步哪个文件：${shown}`)
-  check((await page.getByTestId(`task-retry-${one.taskId}`).textContent()) === '从去混响继续', '按钮是“从去混响继续”')
-  check((await page.getByTestId('preprocess-skip-step').textContent()) === '跳过去混响', '去混响可以跳过，有“跳过去混响”')
+  check((await page.getByTestId('step-action-dereverb').textContent()) === '重试这一步', '失败块上是“重试这一步”')
+  check((await page.getByTestId('step-action-slice').textContent()) === '跳过去混响', '去混响可以跳过，有“跳过去混响”')
   await page.getByTestId(`task-log-toggle-${one.taskId}`).click()
   check(((await page.getByTestId(`task-log-${one.taskId}`).textContent()) ?? '').includes('去混响：静音.wav'), '看日志能看到出错的那份素材')
   await page.screenshot({ path: join(root, 'error.png') })
 
   const ranOne = (await ranScripts()).slice(before1)
   console.log(`    出错前起过的清洗进程：${ranOne.join(' ')}`)
-  check(ranOne.filter((name) => name === 'separate.py').length === 3, '去背景音对三份素材各跑一次')
-  check(ranOne.filter((name) => name === 'dereverb.py').length === 2, '去混响做完第一集，在静音那份出错，第二集还没轮到')
+  check(ranOne.filter((name) => name === 'separate.py').length === 1, '去背景音三份素材一次做完，只起一个进程')
+  check(ranOne.filter((name) => name === 'dereverb.py').length === 1, '去混响只起一个进程：做完第一集，在静音那份出错，第二集还没轮到')
 
   await page.getByTestId('step-toggle-material').click()
   await page.getByTestId(`material-delete-${one.badMaterial.id}`).click()
   await expectText('dataset-summary', '素材 2 份', 10_000)
-  await page.getByTestId(`task-retry-${one.taskId}`).click()
+  await page.getByTestId('step-action-dereverb').click()
   const doneOne = await waitAgain(one.taskId)
   await waitState('active')
   check(doneOne.status === 'succeeded', '继续之后任务成功')
@@ -217,7 +218,7 @@ try {
   console.log(`    继续之后起的清洗进程：${afterOne.join(' ')}`)
   check(!afterOne.includes('separate.py'), '去背景音没有重跑')
   check(afterOne.filter((name) => name === 'dereverb.py').length === 1, '去混响只补了还没做的第二集，第一集不重做')
-  check(afterOne.filter((name) => name === 'slice.py').length === 2 && afterOne.filter((name) => name === 'asr.py').length === 1, '切片对两份素材各做一次，识别两份一次做完')
+  check(afterOne.filter((name) => name === 'slice.py').length === 1 && afterOne.filter((name) => name === 'asr.py').length === 1, '切片、识别都是两份一次做完')
   const logOne = (await call('GET', `/api/tasks/${one.taskId}/log`)).body.lines.join('\n') as string
   check(logOne.includes('第一集.wav 已经做完，跳过'), '日志里写着第一集在去混响这一步已经做完、跳过')
   const sliceList = (await call('GET', `/api/datasets/${one.dataset.id}/slices?size=100`)).body.items as Array<{ materialId: number; text: string }>
@@ -228,12 +229,12 @@ try {
   check(datasetOne.pendingMaterialCount === 0 && datasetOne.unreviewedCount === sliceList.length, '素材都标为已清洗，切片都没校对')
   await page.screenshot({ path: join(root, 'done.png') })
 
-  console.log('二、跳过：同样的素材，去混响出错后点“跳过去混响”；接着在切片这一步静音那份又出错（切片不能跳过），删掉它再继续')
+  console.log('二、跳过：同样的素材，去混响出错后点“跳过去混响”；接着在切片这一步静音那份又出错（切片现在也能跳过），删掉它再继续')
   const before2 = (await ranScripts()).length
   const two = await startBroken('真机验证二')
   check(stepsOf(two.failed) === 'done,failed,pending,pending', '同样在去混响出错')
   const dereverbBeforeSkip = (await ranScripts()).slice(before2).filter((name) => name === 'dereverb.py').length
-  await page.getByTestId('preprocess-skip-step').click()
+  await page.getByTestId('step-action-slice').click()
   const skipped = await waitAgain(two.taskId, 'dereverb')
   await waitState('error')
   console.log(`    跳过之后任务各步：${skipped.steps.map((step) => `${step.name}:${step.status}`).join('，')}`)
@@ -242,21 +243,25 @@ try {
   check(stepsOf(skipped) === 'done,failed,pending', '去背景音做完了，切片对静音那份出错')
   check((skipped.error?.message ?? '').includes('切片在“静音.wav”出错'), '错误写明切片在静音.wav 出错')
   check((await page.getByTestId('step-state-dereverb').textContent()) === '已跳过', '页面上去混响标“已跳过”')
-  check((await page.getByTestId('preprocess-skip-step').count()) === 0, '切片不能跳过，没有“跳过这一步”')
+  check(
+    (await page.getByTestId('step-action-asr').getAttribute('data-action')) === 'skip' &&
+      (await page.getByTestId('step-action-asr').textContent()) === '跳过切片',
+    '切片失败后识别块给“跳过切片”',
+  )
   await page.getByTestId('step-toggle-material').click()
   await page.getByTestId(`material-delete-${two.badMaterial.id}`).click()
   await expectText('dataset-summary', '素材 2 份', 10_000)
-  await page.getByTestId(`task-retry-${two.taskId}`).click()
+  await page.getByTestId('step-action-slice').click()
   const doneTwo = await waitAgain(two.taskId)
   await waitState('active')
   check(doneTwo.status === 'succeeded', '继续之后任务成功')
   const ranTwo = (await ranScripts()).slice(before2)
   console.log(`    这一轮起过的清洗进程：${ranTwo.join(' ')}`)
-  check(dereverbBeforeSkip === 2 && ranTwo.filter((name) => name === 'dereverb.py').length === 2, '去混响只在跳过之前跑过两次（第一集做完、静音出错），跳过之后再没跑')
-  check(ranTwo.filter((name) => name === 'separate.py').length === 3, '去背景音始终只跑了三次，继续时没有重跑')
+  check(dereverbBeforeSkip === 1 && ranTwo.filter((name) => name === 'dereverb.py').length === 1, '去混响只在跳过之前起过一次（第一集做完、静音出错），跳过之后再没跑')
+  check(ranTwo.filter((name) => name === 'separate.py').length === 1, '去背景音始终只起了一次，继续时没有重跑')
   check(
-    ranTwo.filter((name) => name === 'slice.py').length === 3 && ranTwo.filter((name) => name === 'asr.py').length === 1,
-    '切片：第一集做完、静音出错、删掉后只补第二集，共三次；识别两份一次做完',
+    ranTwo.filter((name) => name === 'slice.py').length === 1 && ranTwo.filter((name) => name === 'asr.py').length === 1,
+    '切片：三份一次切完，静音那份切不出片段报错，另两份已经交回，删掉静音后继续不用再切；识别两份一次做完',
   )
   const datasetTwo = (await call('GET', `/api/datasets/${two.dataset.id}`)).body
   check(datasetTwo.sliceCount >= 2 && datasetTwo.pendingMaterialCount === 0, '跳过去混响、删掉坏文件之后清洗完成，得到切片')

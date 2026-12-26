@@ -1,6 +1,6 @@
 // 就地显示一个任务的整套组件：标题和状态、整体进度、各步骤、出错原因，以及取消、重试、看日志。
 // 角色页、配音页、顶栏浮层都用它，任务进度在哪里都长一个样。
-// 剩余时间按已用时间和完成比例估算；出错时先说发生了什么、再说怎么办，原文放在“看日志”里；
+// 总进度和剩余时间都由后端给出；出错时先说发生了什么、再说怎么办，原文放在“看日志”里；
 // 日志在任务运行时实时滚动，用户往上翻了就不再自动跳到底。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Task, TaskLog } from '@cyrano/shared'
@@ -51,7 +51,7 @@ export function TaskCard({
   const retryable = task.status === 'failed' || task.status === 'cancelled'
   const percent = taskOverallPercent(task)
   const explained = explainTaskError(task)
-  const remainingSeconds = taskRemainingSeconds(task, Date.now())
+  const remainingSeconds = taskRemainingSeconds(task)
 
   const act = async (action: (id: number) => Promise<Task>) => {
     setBusy(true)
